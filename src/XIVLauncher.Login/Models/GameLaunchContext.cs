@@ -11,8 +11,9 @@ public sealed class GameLaunchContext
     XIVAccountType accountType
 )
 {
-    public LoginResult    LoginResult { get; set; } = loginResult;
-    public LoginArea      Area        { get; set; } = area;
-    public LoginArea[]    Areas       { get; }      = areas;
-    public XIVAccountType AccountType { get; }      = accountType;
+    public LoginResult    LoginResult  { get; set; } = loginResult;
+    public LoginArea      Area         { get; set; } = area;
+    public LoginArea[]    Areas        { get; }      = areas;
+    public XIVAccountType AccountType  { get; }      = accountType;
+    public int            DcTravelPort { get; set; }
 }

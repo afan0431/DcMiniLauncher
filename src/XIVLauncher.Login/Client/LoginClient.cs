@@ -1,18 +1,15 @@
 using System.Collections.Frozen;
 using Serilog;
+using XIVLauncher.Account.DeviceProfiles;
 using XIVLauncher.Login.Channels;
 using XIVLauncher.Login.Models;
+using XIVLauncher.Login.Workflow;
 
 namespace XIVLauncher.Login.Client;
 
 public sealed class LoginClient
 {
-    public static async Task<LoginResult> LoginAsync
-    (
-        LoginType         loginType,
-        LoginRequest      request,
-        CancellationToken cancellationToken = default
-    )
+    public async Task<LoginResult> LoginAsync(LoginType loginType, LoginRequest request, CancellationToken cancellationToken = default)
     {
         var channels = DiscoverChannels(new LoginChannelContext(request.DeviceProfile));
 
@@ -23,7 +20,25 @@ public sealed class LoginClient
         return await channel.LoginAsync(request, cancellationToken).ConfigureAwait(false);
     }
 
-    public static async Task<LoginResult> LoginWithFallback
+    public async Task<LoginResult> LoginBySessionKey
+    (
+        string                    account,
+        string                    autoLoginSessionKey,
+        ILoginSessionRefreshSink? loginSessionRefreshSink,
+        DeviceProfileSnapshot     deviceProfile
+    )
+    {
+        var request = new LoginRequest
+        {
+            Account                 = account,
+            Secret                  = autoLoginSessionKey,
+            DeviceProfile           = deviceProfile,
+            LoginSessionRefreshSink = loginSessionRefreshSink
+        };
+        return await LoginAsync(LoginType.QuickLogin, request).ConfigureAwait(false);
+    }
+
+    public async Task<LoginResult> LoginWithFallback
     (
         LoginType                     loginType,
         LoginType                     fallbackLoginType,
@@ -51,10 +66,7 @@ public sealed class LoginClient
         return await LoginAsync(loginType, loginRequest, cancellationToken).ConfigureAwait(false);
     }
 
-    private static FrozenDictionary<LoginType, ILoginChannel> DiscoverChannels
-    (
-        LoginChannelContext context
-    )
+    private static FrozenDictionary<LoginType, ILoginChannel> DiscoverChannels(LoginChannelContext context)
     {
         var loginChannels = typeof(ILoginChannel)
                             .Assembly
@@ -70,8 +82,9 @@ public sealed class LoginClient
                              .GroupBy(channel => channel.Type)
                              .FirstOrDefault(group => group.Count() > 1);
 
-        return duplicatedType != null ?
-                   throw new InvalidOperationException($"发现重复 LoginType 渠道实现: {duplicatedType.Key}") :
-                   loginChannels.ToFrozenDictionary(channel => channel.Type);
+        if (duplicatedType != null)
+            throw new InvalidOperationException($"发现重复 LoginType 渠道实现: {duplicatedType.Key}");
+
+        return loginChannels.ToFrozenDictionary(channel => channel.Type);
     }
 }

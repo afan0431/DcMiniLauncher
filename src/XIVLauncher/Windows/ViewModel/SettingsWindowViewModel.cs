@@ -83,6 +83,16 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
     [ObservableProperty]
     public partial bool EnableHooks { get; set; }
 
+    public bool EnableDcTravel
+    {
+        get;
+        set
+        {
+            _     = value;
+            field = true;
+        }
+    } = true;
+
     [ObservableProperty]
     public partial string LaunchArgs { get; set; } = string.Empty;
 
@@ -256,6 +266,7 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
         DalamudInjectionDelayMs                     = App.Settings.DalamudInjectionDelayMS;
         ManualInjectDelayMs                         = App.Settings.ManualInjectDelayMs;
         EnableHooks                                 = App.Settings.DalamudEnabled;
+        EnableDcTravel                              = true;
         LaunchArgs                                  = App.Settings.AdditionalLaunchArgs ?? string.Empty;
         DpiAwarenessIndex                           = (int)App.Settings.DPIAwareness;
         VersionLabelText                            = $"XIVLauncher - v{AppUtil.GetAssemblyVersion()}";
@@ -363,7 +374,7 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
 
     private async Task RefreshCredTypeOptionsAsync()
     {
-        bool isWindowsHelloSupported;
+        var isWindowsHelloSupported = true;
 
         try
         {

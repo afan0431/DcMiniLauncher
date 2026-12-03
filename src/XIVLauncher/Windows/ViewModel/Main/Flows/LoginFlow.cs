@@ -20,9 +20,10 @@ namespace XIVLauncher.Windows.ViewModel.Main.Flows;
 
 internal sealed class LoginFlow
 (
-    MainWindowViewModel  vm,
-    LoginWorkflowService loginWorkflowService,
-    GameClientFileFlow   gameClientFileFlow
+    MainWindowViewModel    vm,
+    LoginWorkflowService   loginWorkflowService,
+    DCTravelRuntimeService dcTravelRuntimeService,
+    GameClientFileFlow     gameClientFileFlow
 )
 {
     private CancellationTokenSource? loginCancelSource;
@@ -240,12 +241,13 @@ internal sealed class LoginFlow
             CurrentArea                             = vm.LoginPage.Area,
             LoginAreas                              = vm.LoginPage.LoginAreas,
             LoginCancellationTokenSource            = cancellationSource,
+            LoginSessionRefreshSink                 = dcTravelRuntimeService,
             Interaction                             = new MainWindowLoginUIService(vm.Window, vm.LoginPage),
             RequireDeviceProfileSetupForNewLogin    = App.Settings.RequireDeviceProfileSetupForNewLogin,
             RequireDeviceProfileSetupForQRCodeLogin = App.Settings.RequireDeviceProfileSetupForQRCodeLogin
         };
 
-        LoginWorkflowResult? workflowResult;
+        LoginWorkflowResult? workflowResult = null;
 
         try
         {
@@ -296,6 +298,13 @@ internal sealed class LoginFlow
             gameLaunchContext.LoginResult.State,
             oAuthLogin?.Playable
         );
+
+        if (workflowResult.RefreshGameSessionIdByQuickLoginFunc != null)
+            dcTravelRuntimeService.ConfigureQuickLoginRefresh(workflowResult.RefreshGameSessionIdByQuickLoginFunc);
+
+        gameLaunchContext.DcTravelPort = gameLaunchContext.LoginResult.State == LoginState.Ok ?
+                                             await dcTravelRuntimeService.StartAsync(true, false).ConfigureAwait(false) :
+                                             0;
 
         if (ProcessLoginResult(gameLaunchContext) && !isAutomaticLogin)
             vm.Activate();
