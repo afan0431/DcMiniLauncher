@@ -1,3 +1,4 @@
+using Serilog;
 using XIVLauncher.Login.Client;
 using XIVLauncher.Login.Exceptions;
 using XIVLauncher.Login.Models;
@@ -18,14 +19,26 @@ public sealed class SessionKeyLoginChannel
     )
     {
         var guid = await context.GetGuidAsync(cancellationToken).ConfigureAwait(false);
-        var (_, tgt, newAutoLoginSessionKey) = await context.UpdateAutoLoginSessionKeyAsync(guid, request.Secret, cancellationToken).ConfigureAwait(false);
+        var (autoLoginSndaId, tgt, newAutoLoginSessionKey) = await context.UpdateAutoLoginSessionKeyAsync(guid, request.Secret, cancellationToken).ConfigureAwait(false);
 
         var result = await context.GetJsonAsync("fastLogin.json", [$"tgt={tgt}", $"guid={guid}"], cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (result.ReturnCode != 0)
-            throw new LoginException(result.ReturnCode, result.Data.FailReason, true);
 
-        var sndaId = result.Data.SndaID;
-        tgt = result.Data.Tgt;
+        string sndaId;
+
+        if (result.ReturnCode == (int)LoginExceptionCode.FastLoginUnsupportedAccountType && !string.IsNullOrEmpty(autoLoginSndaId) && !string.IsNullOrEmpty(tgt))
+        {
+            // fastLogin 不收这类账号, 但 autoLogin 已登录成功: 直接用 autoLogin 的 TGT, 与扫码登录一样由 ssoLogin 换游戏票据
+            Log.Warning("[SessionKeyLoginChannel] fastLogin.json 不支持此类型账号 ({ReturnCode}), 改用 autoLogin 返回的登录状态", result.ReturnCode);
+            sndaId = autoLoginSndaId;
+        }
+        else
+        {
+            if (result.ReturnCode != 0)
+                throw new LoginException(result.ReturnCode, result.Data.FailReason, true);
+
+            sndaId = result.Data.SndaID;
+            tgt    = result.Data.Tgt;
+        }
 
         try
         {

@@ -51,6 +51,12 @@ public enum LoginExceptionCode
     AutoLoginExpired = -10515005,
 
     /// <summary>
+    ///     该游戏暂时不支持此类型账号登录（.pt 结尾等账号调 fastLogin.json 时返回; 同一个号 autoLogin 与扫码登录都正常）
+    /// </summary>
+    /// <remarks>/authen/fastLogin.json</remarks>
+    FastLoginUnsupportedAccountType = -10742145,
+
+    /// <summary>
     ///     滑块验证超时或取消
     /// </summary>
     SlideTimeoutOrCanceled = 1,
