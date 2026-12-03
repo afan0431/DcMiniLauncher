@@ -25,7 +25,6 @@ public sealed class CatUiGuardTests : IDisposable
     private readonly string tempDirectory     = Path.Combine(Path.GetTempPath(), "dml-ui-guard-" + Guid.NewGuid().ToString("N"));
     private readonly List<Process> processes  = [];
     private readonly List<CatUiGuard> guards  = [];
-    private readonly List<int> travelPids     = [];
 
     private readonly TaskCompletionSource<int> exitCode = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -41,12 +40,6 @@ public sealed class CatUiGuardTests : IDisposable
         {
             foreach (var process in processes)
                 guard.Leave(process.Id);
-        }
-
-        foreach (var pid in travelPids)
-        {
-            InGameTravelJobs.End(pid, false, "测试结束");
-            InGameTravelJobs.Release(pid);
         }
 
         foreach (var process in processes)
@@ -90,7 +83,7 @@ public sealed class CatUiGuardTests : IDisposable
         return guard;
     }
 
-    private CatUiGuardGame NewGame(Process process, string? sndaId = "123456", bool travelListening = true) =>
+    private CatUiGuardGame NewGame(Process process, string? sndaId = "123456") =>
         new()
         {
             Process = process,
@@ -113,9 +106,7 @@ public sealed class CatUiGuardTests : IDisposable
                 GuardStartedAt            = DateTimeOffset.UnixEpoch,
                 UpdatedAt                 = DateTimeOffset.UnixEpoch
             },
-            Credentials     = () => (tgt, "guid-1"),
-            TravelSession   = () => "session-1",
-            TravelListening = () => travelListening
+            Credentials = () => (tgt, "guid-1")
         };
 
     private Process StartSleeper()
@@ -171,7 +162,6 @@ public sealed class CatUiGuardTests : IDisposable
         Assert.Equal("acc", record.AccountUserName);
         Assert.Equal("enc:tgt-1", record.Tgt);
         Assert.Equal("enc:guid-1", record.Guid);
-        Assert.Null(record.DcTravelSession);
         Assert.Equal(Environment.ProcessId, record.GuardPid);
         Assert.Equal(CARD, record.MinionFingerprint);
         Assert.True(GameRecords.IsGuarded(game.Id, record.ProcessStartedAt));
@@ -238,8 +228,6 @@ public sealed class CatUiGuardTests : IDisposable
             Assert.Equal(CatHostRuntime.EXIT_HANDED_OFF, await exitCode.Task.WaitAsync(Timeout));
         }
 
-        travelPids.Add(game.Id);
-
         Assert.True(result["accepted"]!.GetValue<bool>());
         var handed = Assert.Single(result["games"]!.AsArray());
         Assert.Equal(game.Id, handed!["pid"]!.GetValue<int>());
@@ -252,16 +240,14 @@ public sealed class CatUiGuardTests : IDisposable
         Assert.Null(record.OperationId);
         Assert.Equal("enc:tgt-2", record.Tgt);
         Assert.Equal("enc:guid-1", record.Guid);
-        Assert.Equal("enc:session-1", record.DcTravelSession);
 
         Assert.False(File.Exists(path));
         Assert.True(guard.HandedOff);
 
-        // 交接后: 游戏退出也不做收尾（记录、守护锁留到进程退出）, 也不再接新的游戏内跨区
+        // 交接后: 游戏退出也不做收尾（记录、守护锁留到进程退出）
         Assert.False(guard.Leave(game.Id));
         Assert.NotNull(GameRecords.Read(game.Id));
         Assert.True(GameRecords.IsGuarded(game.Id, record.ProcessStartedAt));
-        Assert.Null(InGameTravelJobs.TryBegin(game.Id, "陆行鸟"));
     }
 
     [Fact]
@@ -281,8 +267,6 @@ public sealed class CatUiGuardTests : IDisposable
 
         Assert.False(exitCode.Task.IsCompleted);
         Assert.False(guard.HandedOff);
-        Assert.NotNull(InGameTravelJobs.TryBegin(game.Id, "陆行鸟"));
-        travelPids.Add(game.Id);
     }
 
     [Fact]
@@ -299,7 +283,6 @@ public sealed class CatUiGuardTests : IDisposable
         Assert.Equal(path, guard.DescriptorPath);
 
         var result = await HandOffAsync(guard);
-        travelPids.Add(game.Id);
 
         Assert.True(result["accepted"]!.GetValue<bool>());
         Assert.Equal(CatHostRuntime.EXIT_HANDED_OFF, await exitCode.Task.WaitAsync(Timeout));
@@ -331,7 +314,6 @@ public sealed class CatUiGuardTests : IDisposable
         starting.Dispose();
 
         var result = await HandOffAsync(guard);
-        travelPids.Add(restarted.Id);
 
         Assert.True(result["accepted"]!.GetValue<bool>());
         var handed = Assert.Single(result["games"]!.AsArray());
@@ -358,52 +340,13 @@ public sealed class CatUiGuardTests : IDisposable
     }
 
     [Fact]
-    public async Task HandOff_WhileTravelling_IsBusy_AndReleasesEveryHold()
-    {
-        var first  = StartSleeper();
-        var second = StartSleeper();
-        var guard  = NewGuard();
-        await guard.EnterAsync(NewGame(first));
-        await guard.EnterAsync(NewGame(second));
-
-        Assert.NotNull(InGameTravelJobs.TryBegin(second.Id, "猫小胖"));
-        travelPids.Add(second.Id);
-
-        var result = await HandOffAsync(guard);
-
-        Assert.Equal(CatCodes.BUSY, result["code"]!.GetValue<string>());
-        Assert.False(exitCode.Task.IsCompleted);
-
-        // 另一个游戏照常能换大区
-        Assert.NotNull(InGameTravelJobs.TryBegin(first.Id, "陆行鸟"));
-        travelPids.Add(first.Id);
-
-        // 记录没被改写
-        Assert.Null(GameRecords.Read(first.Id)!.DcTravelSession);
-    }
-
-    [Fact]
-    public async Task HandOff_UnencryptedAccountsWithTravelOpen_IsUnsupported()
+    public async Task HandOff_UnencryptedAccounts_IsAccepted()
     {
         var game  = StartSleeper();
         var guard = NewGuard(CredType.NoEncryption);
         await guard.EnterAsync(NewGame(game));
 
         var result = await HandOffAsync(guard);
-
-        Assert.Equal(CatCodes.UNSUPPORTED, result["code"]!.GetValue<string>());
-        Assert.False(exitCode.Task.IsCompleted);
-    }
-
-    [Fact]
-    public async Task HandOff_UnencryptedAccountsWithoutTravel_IsAccepted()
-    {
-        var game  = StartSleeper();
-        var guard = NewGuard(CredType.NoEncryption);
-        await guard.EnterAsync(NewGame(game, travelListening: false));
-
-        var result = await HandOffAsync(guard);
-        travelPids.Add(game.Id);
 
         Assert.True(result["accepted"]!.GetValue<bool>());
         Assert.Equal(CatHostRuntime.EXIT_HANDED_OFF, await exitCode.Task.WaitAsync(Timeout));
@@ -414,7 +357,7 @@ public sealed class CatUiGuardTests : IDisposable
     {
         var game  = StartSleeper();
         var guard = NewGuard(CredType.WindowsHello);
-        await guard.EnterAsync(NewGame(game, travelListening: false));
+        await guard.EnterAsync(NewGame(game));
 
         var result = await HandOffAsync(guard);
 

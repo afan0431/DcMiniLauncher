@@ -106,10 +106,10 @@ public sealed class CatInternationalAutoEnterTests : IDisposable
         using var game = new CatInternationalAutoEnter(placeholder);
 
         Assert.StartsWith("OK version=", await game.SendAsync("VERSION", CancellationToken.None));
-        Assert.True(InGameTravelService.IsGateHeld(placeholder.Id));
+        Assert.True(InGameLobbyService.IsGateHeld(placeholder.Id));
 
         game.Release();
-        Assert.False(InGameTravelService.IsGateHeld(placeholder.Id));
+        Assert.False(InGameLobbyService.IsGateHeld(placeholder.Id));
     }
 
     #endregion

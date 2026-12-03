@@ -54,7 +54,7 @@ public sealed record GameRecord
 
     public bool RestartNoPlugins { get; init; }
 
-    /// <summary>游戏命令行 XL.DcTraveler 里的端口; 0 = 没开跨区服务</summary>
+    /// <summary>守护进程给这个游戏开的本机接口端口; 0 = 没开。字段名沿用早先的, 新旧版本的守护进程交接时都按这个名字读</summary>
     public int DcTravelPort { get; init; }
 
     public string? SndaId { get; init; }
@@ -64,12 +64,6 @@ public sealed record GameRecord
 
     /// <summary>加密后的 guid, 与 <see cref="Tgt" /> 成对</summary>
     public string? Guid { get; init; }
-
-    /// <summary>
-    ///     加密后的盛趣跨区网页会话（nsessionid）; 只在交接停止（handoff）时写: 旧守护不登出, 新守护拿它直接续用,
-    ///     连换票据都省了。失效了照常走 <see cref="Tgt" />
-    /// </summary>
-    public string? DcTravelSession { get; init; }
 
     public string? MinionFingerprint { get; init; }
 

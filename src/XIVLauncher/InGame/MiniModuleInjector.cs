@@ -57,14 +57,14 @@ public static class MiniModuleInjector
 
     /// <summary>
     ///     模式文件 <c>%ProgramData%\DcMiniLauncher\module-&lt;pid&gt;.mode</c>: 注入前写, 模块启动时读。内容 <c>readonly</c> = 只读模式
-    ///     （不装标题守卫和选角右键菜单）; 没有这个文件 = 完整模式。游戏退出时随端口文件一起删
+    ///     （不装标题守卫）; 没有这个文件 = 完整模式。游戏退出时随端口文件一起删
     /// </summary>
     public static string ModeFilePath(int processId) =>
         Path.Combine(Path.GetDirectoryName(RunningGameRegistry.PortFilePath(processId))!, $"module-{processId}.mode");
 
     /// <summary>
     ///     注入。返回 null 表示成功, 否则是失败原因（调用方只提示、不影响已经在跑的游戏）。
-    ///     readOnly = 只为读当前角色和职业等级而注入: 模块不装标题守卫和选角右键菜单, 游戏的行为与没注入时一样。
+    ///     readOnly = 只为读当前角色和职业等级而注入: 模块不装标题守卫, 游戏的行为与没注入时一样。
     ///     模块已经在了就不再注入, 它的模式也不变
     /// </summary>
     public static string? Inject(Process gameProcess, bool readOnly = false)

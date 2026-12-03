@@ -5,11 +5,10 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using XIVLauncher.CatHost;
-using XIVLauncher.DCTravel;
 using XIVLauncher.Test.CatHost;
 using Xunit;
 
-namespace XIVLauncher.Test.DCTravel;
+namespace XIVLauncher.Test.CatHost;
 
 /// <summary>
 ///     本机接口 <c>/cat/job</c>、<c>/cat/progress</c>、<c>/cat/snapshot</c> 走真 HTTP: 返回码、体、拒绝带 Origin 的请求; 跨区监听与模拟模式的独立监听都挂得上
@@ -195,41 +194,5 @@ public sealed class CatLocalApiTests
         var response = await Http.PostAsync($"http://127.0.0.1:{port}/cat/progress", new StringContent(body, Encoding.UTF8, "application/json"));
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-    }
-
-    [Fact]
-    public async Task DcTravelListener_ServesTheSameRoutes_AndKeepsItsOwn()
-    {
-        var channel = NewChannel([]);
-        channel.GameStarted(1234);
-        channel.SetJob(CatJobChannelTests.Job(5));
-
-        var port = FreePort();
-
-        using var client   = new DCTravelClient(string.Empty);
-        using var listener = new DCTravelListener(client, port, false);
-
-        // 没装处理方时 /cat 下的路由都回 404
-        _ = listener.StartAsync();
-        Assert.True(await listener.WaitListeningAsync(Timeout));
-        Assert.Equal(HttpStatusCode.NotFound, (await Http.GetAsync($"http://127.0.0.1:{port}/cat/job?pid=1234")).StatusCode);
-
-        var snapshotUrl = $"http://127.0.0.1:{port}/cat/snapshot";
-        Assert.Equal(HttpStatusCode.NotFound, (await Http.PostAsync(snapshotUrl, new StringContent(CatJobChannelTests.Snapshot(1234, 1), Encoding.UTF8, "application/json"))).StatusCode);
-
-        listener.CatEndpoints = channel;
-
-        Assert.Equal(HttpStatusCode.OK, (await Http.PostAsync(snapshotUrl, new StringContent(CatJobChannelTests.Snapshot(1234, 1), Encoding.UTF8, "application/json"))).StatusCode);
-
-        var job = await Http.GetAsync($"http://127.0.0.1:{port}/cat/job?pid=1234");
-        Assert.Equal(HttpStatusCode.OK, job.StatusCode);
-        Assert.Equal(5, JsonNode.Parse(await job.Content.ReadAsStringAsync())!["revision"]!.GetValue<long>());
-
-        // 原有的游戏内跨区路由照旧（没装钩子时回成形的错误, 不是 404）
-        var status = await Http.GetAsync($"http://127.0.0.1:{port}/dctravel/ingame-travel/status?pid=1234");
-        Assert.Equal(HttpStatusCode.OK, status.StatusCode);
-        Assert.False(JsonDocument.Parse(await status.Content.ReadAsStringAsync()).RootElement.GetProperty("Ok").GetBoolean());
-
-        listener.StopListening();
     }
 }

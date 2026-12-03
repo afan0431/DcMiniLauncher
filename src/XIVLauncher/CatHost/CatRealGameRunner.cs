@@ -52,7 +52,7 @@ public enum CatWeGameAccountMatch
 
 /// <summary>
 ///     无界面启动核心:与界面路径（GameLaunchFlow.StartGameAndCompanionApp）同样的步骤, 但不读界面状态、不弹任何框,
-///     所有原本弹框的地方改为发事件 / 返回失败码。本进程只服务一个账号, 跨区会话也只属于这一个号。
+///     所有原本弹框的地方改为发事件 / 返回失败码。本进程只服务一个账号。
 /// </summary>
 public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensureInitialized) : ICatGameRunner
 {
@@ -61,7 +61,6 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
 
     private readonly Launcher            launcher            = new();
     private readonly CompanionAppService companionAppService = new();
-    private readonly LoginClient         loginClient         = new();
     private readonly SemaphoreSlim       quickKeyLock        = new(1, 1);
     private readonly object              cleanupLock         = new();
     private readonly HashSet<int>        cleanedPids         = [];
@@ -75,7 +74,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     private DirectoryInfo          gamePath       = null!;
     private DeviceProfileSnapshot  device         = null!;
     private GameLaunchContext      context        = null!;
-    private DCTravelRuntimeService? dcTravel;
+    private CatLocalApiHost?       localApi;
     private string?                quickKey;
     private string?                weGameToken;
     private CatWeGameLoginCapture? weGameLogin;
@@ -184,7 +183,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         {
             // 兜底: 上面各条退出路径没收尾到的客户端目录（游戏已退出、没交接时才删）
             await RetireClientDirAsync().ConfigureAwait(false);
-            dcTravel?.Dispose();
+            localApi?.Dispose();
         }
     }
 
@@ -272,13 +271,13 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         {
             // 兜底: 上面各条退出路径没收尾到的客户端目录（游戏已退出、没交接时才删）
             await RetireClientDirAsync().ConfigureAwait(false);
-            dcTravel?.Dispose();
+            localApi?.Dispose();
         }
     }
 
     /// <summary>
     ///     接管前的准备: 按守护记录找回账号、设备、大区, 用记录里的 TGT/guid 重建登录刷新（不重新登录）,
-    ///     跨区服务绑回游戏命令行里的端口, 把守护者改成本进程。返回游戏进程。
+    ///     本机接口绑回原守护进程用的端口, 把守护者改成本进程。返回游戏进程。
     /// </summary>
     private async Task<FFXIVProcess> PrepareAdoptAsync(CatAdoptRequest adoptRequest, ICatLaunchReporter reporter, CancellationToken cancellationToken)
     {
@@ -340,28 +339,14 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
 
         context = new GameLaunchContext(new LoginResult { State = LoginState.Ok, OAuthLogin = oauth }, area, areas, request.Platform);
 
-        dcTravel = new DCTravelRuntimeService(SyncAreaFromDcTravel) { CatEndpoints = jobs };
+        localApi = new CatLocalApiHost(jobs);
 
         // 记录里的任务单（工作台在 game.adopted 之后还会再发一次, 这里只是兜底）; 马上认这个游戏, 游戏内 Afan 取任务单不用等到 game.adopted
         jobRecords.Restore(record, adoptRequest.Pid);
 
-        if (!string.IsNullOrEmpty(tgt) && !string.IsNullOrEmpty(guid))
-            new LoginChannelContext(device).BindLoginSessionRefresh(dcTravel, tgt, guid);
-
-        if (CanRefreshByLogin)
-            dcTravel.ConfigureQuickLoginRefresh(RefreshSessionIdByQuickLoginAsync);
-
-        // 交接停止过来的: 旧守护没登出, 它的网页会话接着用（失效了 GetValidCookie 照常换票据）
-        if (await DecryptOrNullAsync(record.DcTravelSession).ConfigureAwait(false) is { } handedSession)
-            dcTravel.Client.SeedNSessionId(handedSession);
-
-        if (record.DcTravelPort > 0)
-        {
-            context.DcTravelPort = await dcTravel.StartAsync(record.DcTravelPort).ConfigureAwait(false);
-
-            if (context.DcTravelPort == 0)
-                reporter.Log("error", $"跨区端口 {record.DcTravelPort} 没能绑回, 这个游戏的游戏内跨区不可用（崩溃重开照常）");
-        }
+        // 原守护进程开过本机接口的绑回原端口（游戏内已经记下了）; 没开过的（界面版起的游戏）新开一个, 下面登记时落端口文件
+        if (await localApi.StartAsync(record.DcTravelPort > 0 ? record.DcTravelPort : null).ConfigureAwait(false) == 0 && record.DcTravelPort > 0)
+            reporter.Log("error", $"本机接口端口 {record.DcTravelPort} 没能绑回, 这个游戏在游戏内取不到任务单（崩溃重开照常）");
 
         UpdateJobAvailability();
 
@@ -391,7 +376,6 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
                     OperationId = adoptRequest.OperationId,
                     GuardPid = Environment.ProcessId,
                     GuardStartedAt = GameRecordWriter.SelfStartedAt,
-                    DcTravelSession = null,
                     CatJob = jobRecords.CurrentOr(record.CatJob),
                     UpdatedAt = DateTimeOffset.UtcNow
                 }
@@ -408,14 +392,14 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         clientDirs.Adopt(record.MinionClientDir, process.Id, record.ProcessStartedAt);
 
         context.InGameAgents = (record.Dalamud ? InGameAgents.Dalamud : InGameAgents.None) | (record.MinionFingerprint != null ? InGameAgents.Minion : InGameAgents.None);
-        RunningGameRegistry.Register(process, context.InGameAgents, context.DcTravelPort);
+        RunningGameRegistry.Register(process, context.InGameAgents, LocalApiPort);
 
         Log.Information
         (
-            "[CatHost] 已接管游戏 {Pid}（原守护进程 {GuardPid}）, 跨区端口 {Port}, 盯崩溃处理器={Dalamud}, 有 TGT={HasTgt}, 有快速登录凭证={CanRefresh}",
+            "[CatHost] 已接管游戏 {Pid}（原守护进程 {GuardPid}）, 本机接口端口 {Port}, 盯崩溃处理器={Dalamud}, 有 TGT={HasTgt}, 有快速登录凭证={CanRefresh}",
             process.Id,
             record.GuardPid,
-            context.DcTravelPort,
+            LocalApiPort,
             record.Dalamud,
             !string.IsNullOrEmpty(tgt) && !string.IsNullOrEmpty(guid),
             CanRefreshByLogin
@@ -471,7 +455,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         if (jobs == null)
             return;
 
-        var reason = context.DcTravelPort > 0 ? null : "本机接口端口没开成（接管时跨区端口绑不回）, 游戏内取不到任务单, 这次上号不能自动做";
+        var reason = LocalApiPort > 0 ? null : "本机接口端口没开成, 游戏内取不到任务单, 这次上号不能自动做";
 
         if (reason != null && jobs.UnavailableReason == null)
             Log.Warning("[CatHost] {Reason}", reason);
@@ -516,7 +500,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     }
 
     /// <summary>
-    ///     不自动进入角色的游戏: 后台注入游戏内模块（不挂 Minion 的与接管来的按只读模式: 不装标题守卫和选角右键菜单, 游戏的行为与没注入时一样;
+    ///     不自动进入角色的游戏: 后台注入游戏内模块（不挂 Minion 的与接管来的按只读模式: 不装标题守卫, 游戏的行为与没注入时一样;
     ///     模块已经在了就照旧）, 之后每隔一段时间看一次当前角色、读一次全部职业等级（不挡崩溃守护, 游戏进程收尾时取消）。
     ///     adopted = 接管来的游戏: 补注入受环境变量开关控制, 多个游戏错开注
     /// </summary>
@@ -524,7 +508,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     {
         var process      = launched.UnderlyingProcess;
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var game = new CatAutoEnterRealGame(process, dcTravel!.Client, context.Areas, context.Area.AreaName, RememberEnteredArea)
+        var game = new CatAutoEnterRealGame(process, RefreshSessionIdAsync, context.Areas, context.Area.AreaName, RememberEnteredArea)
         {
             AdoptedGame    = adopted,
             ReadOnlyModule = adopted ? CatModuleInjection.ReadOnlyForAdopt(false) : CatModuleInjection.ReadOnlyForLaunch(false, request.Minion)
@@ -570,7 +554,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     {
         var process      = launched.UnderlyingProcess;
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var game = new CatAutoEnterRealGame(process, dcTravel!.Client, context.Areas, context.Area.AreaName, RememberEnteredArea)
+        var game = new CatAutoEnterRealGame(process, RefreshSessionIdAsync, context.Areas, context.Area.AreaName, RememberEnteredArea)
         {
             AdoptedGame    = true,
             ReadOnlyModule = CatModuleInjection.ReadOnlyForAdopt(true)
@@ -669,23 +653,14 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
 
         var gamePid = launched.ProcessID;
 
-        // 账号库不加密时记录里不存 TGT 和网页会话, 接管方续不上跨区
-        if (accountManager.CurrentCredType == CredType.NoEncryption && dcTravel?.Listener != null)
-            return CatAcceptResult.Rejected(CatCodes.UNSUPPORTED, "账号库没有加密, 守护记录里不存登录凭证, 交接后游戏内跨区会不可用");
-
         if (!records.TryGetRecorded(gamePid, out var startedAt))
             return CatAcceptResult.Rejected(CatCodes.GAME_NOT_FOUND, $"游戏 {gamePid} 没有守护记录, 交接后没有进程接得了");
-
-        // 不再接新的换大区（做到一半会被进程退出截断）; 已有一次在进行就等它结束
-        if (!InGameTravelJobs.TryHold(gamePid))
-            return CatAcceptResult.Rejected(CatCodes.BUSY, "游戏内跨区正在进行, 等它结束再交接");
 
         // 从这里起不再碰游戏: 之后游戏若退出或崩溃, 等交接的结论再说
         var decision = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         handOffDecision = decision;
         handingOff      = true;
 
-        var session = dcTravel?.Client.TryGetNSessionId();
         var written = await records.WriteAsync
                       (async () =>
                           {
@@ -699,7 +674,6 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
                                   OperationId = request.OperationId,
                                   Tgt = await EncryptOrNullAsync(oauth?.TGT).ConfigureAwait(false) ?? record.Tgt,
                                   Guid = await EncryptOrNullAsync(oauth?.Guid).ConfigureAwait(false) ?? record.Guid,
-                                  DcTravelSession = await EncryptOrNullAsync(session).ConfigureAwait(false),
                                   MinionClientDir = clientDirs.CurrentPath ?? record.MinionClientDir,
                                   CatJob = jobRecords.CurrentOr(record.CatJob),
                                   UpdatedAt = DateTimeOffset.UtcNow
@@ -717,14 +691,13 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
 
         if (refused != null)
         {
-            InGameTravelJobs.Release(gamePid);
             handingOff = false;
             decision.TrySetResult(false);
             return refused;
         }
 
         decision.TrySetResult(true);
-        Log.Information("[CatHost] 交接停止: 游戏 {Pid} 的记录已更新（带跨区会话={HasSession}）, 不登出、不删记录", gamePid, session != null);
+        Log.Information("[CatHost] 交接停止: 游戏 {Pid} 的记录已更新, 不登出、不删记录", gamePid);
         return null;
     }
 
@@ -735,7 +708,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         handingOff && handOffDecision is { } decision ? decision.Task : Task.FromResult(false);
 
     /// <summary>
-    ///     游戏起来后出了意外异常: 不再守护（崩溃重启、跨区刷新）, 但照样等游戏结束再发 game.exited。期间 close 仍可用。
+    ///     游戏起来后出了意外异常: 不再守护（崩溃重启）, 但照样等游戏结束再发 game.exited。期间 close 仍可用。
     /// </summary>
     private async Task<int> GuardAfterErrorAsync(Exception exception, ICatLaunchReporter reporter)
     {
@@ -743,7 +716,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         var process = currentProcess!;
 
         Log.Error(exception, "[CatHost] 守护游戏时出错");
-        reporter.Log("error", $"守护游戏时出错, 不再负责崩溃重启和跨区, 游戏结束后才会发 game.exited: {detail}");
+        reporter.Log("error", $"守护游戏时出错, 不再负责崩溃重启, 游戏结束后才会发 game.exited: {detail}");
 
         try
         {
@@ -889,7 +862,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         if (account.IsDeviceProfileRotation)
             reporter.Log("warning", "这个号开着「定期自动更换设备」: 无界面启动不会换设备, 但界面版到期会换, 换了就要客户重新验证; 请在 DcMiniLauncher 账号设备设置里关掉");
 
-        // 只登录: 登录成功即可, 不定大区（不回写账号库）、不开跨区服务
+        // 只登录: 登录成功即可, 不定大区（不回写账号库）、不开本机接口
         if (request.AuthOnly)
         {
             await LoginWithSavedCredentialAsync(reporter, cancellationToken).ConfigureAwait(false);
@@ -909,7 +882,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         }
         else if (fromRequest && !string.Equals(account.AreaName, area.AreaName, StringComparison.Ordinal))
         {
-            // 账号库记的和资料不一样（或没记）: 按资料启动并记下来, 界面版和跨区同步都以它为起点
+            // 账号库记的和资料不一样（或没记）: 按资料启动并记下来, 界面版也以它为起点
             if (!string.IsNullOrEmpty(account.AreaName))
                 Log.Information("[CatHost] 账号库记的大区是 {Saved}, 按资料里的 {Area} 启动", account.AreaName, area.AreaName);
 
@@ -917,18 +890,15 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
             accountManager.Save(account);
         }
 
-        // 本机监听同时提供 /cat/job、/cat/progress（Cat 上号自动开工）
-        dcTravel = new DCTravelRuntimeService(SyncAreaFromDcTravel) { CatEndpoints = jobs };
+        // 本机监听提供 /cat/job、/cat/progress、/cat/snapshot（Cat 上号自动开工）
+        localApi = new CatLocalApiHost(jobs);
 
         var loginResult = await LoginWithSavedCredentialAsync(reporter, cancellationToken).ConfigureAwait(false);
 
         context = new GameLaunchContext(loginResult, area, areas, request.Platform);
 
-        if (CanRefreshByLogin)
-            dcTravel.ConfigureQuickLoginRefresh(RefreshSessionIdByQuickLoginAsync);
-
-        context.DcTravelPort = await dcTravel.StartAsync().ConfigureAwait(false);
-        Log.Information("[CatHost] 跨区会话已建立, 端口 {Port}, 大区 {Area}", context.DcTravelPort, area.AreaName);
+        await localApi.StartAsync().ConfigureAwait(false);
+        Log.Information("[CatHost] 本机接口端口 {Port}, 大区 {Area}", LocalApiPort, area.AreaName);
         UpdateJobAvailability();
     }
 
@@ -1019,7 +989,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
 
             try
             {
-                var result = await loginClient.LoginAsync
+                var result = await LoginClient.LoginAsync
                              (
                                  LoginType.QuickLogin,
                                  new LoginRequest
@@ -1028,7 +998,6 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
                                      Secret                  = savedKey,
                                      QuickLoginEnabled       = true,
                                      DeviceProfile           = device,
-                                     LoginSessionRefreshSink = dcTravel,
                                      ShowLoginMessage        = message => Log.Information("[CatHost] 登录: {Message}", message)
                                  },
                                  cancellationToken
@@ -1073,7 +1042,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
 
             try
             {
-                var result = await loginClient.LoginAsync
+                var result = await LoginClient.LoginAsync
                              (
                                  LoginType.Static,
                                  new LoginRequest
@@ -1082,7 +1051,6 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
                                      Secret                      = savedPassword,
                                      QuickLoginEnabled           = false,
                                      DeviceProfile               = device,
-                                     LoginSessionRefreshSink     = dcTravel,
                                      ShowLoginMessage            = message => Log.Information("[CatHost] 登录: {Message}", message),
                                      StopOnSafePhoneVerification = true,
 
@@ -1145,7 +1113,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
             {
                 redactor.Register(token);
 
-                var result = await loginClient.LoginAsync(LoginType.WeGame, CreateWeGameLoginRequest(token, true), loginToken).ConfigureAwait(false);
+                var result = await LoginClient.LoginAsync(LoginType.WeGame, CreateWeGameLoginRequest(token, true), loginToken).ConfigureAwait(false);
 
                 // 登录时顺带签发的盛趣快速登录凭证界面版不存, 这里也不存, 只防它进日志
                 if (!string.IsNullOrEmpty(result.OAuthLogin?.QuickLoginSecret))
@@ -1167,9 +1135,11 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
             Secret                  = token,
             QuickLoginEnabled       = quickLoginEnabled,
             DeviceProfile           = device,
-            LoginSessionRefreshSink = dcTravel,
             ShowLoginMessage        = message => Log.Information("[CatHost] 登录: {Message}", message)
         };
+
+    /// <summary>本机接口当前的端口; 0 = 没开成</summary>
+    private int LocalApiPort => localApi?.Port ?? 0;
 
     /// <summary>手里有没有能重新登录换票据的凭证: 盛趣号是快速登录凭证, WeGame 号是 WeGame 令牌</summary>
     private bool CanRefreshByLogin => !string.IsNullOrEmpty(request.IsWeGame ? weGameToken : quickKey);
@@ -1219,8 +1189,8 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         {
             // WeGame 号没有盛趣快速登录凭证: 照界面版, 拿同一枚 WeGame 令牌再登录一次, 令牌不变所以没有要回写的
             var result = request.IsWeGame
-                             ? await loginClient.LoginAsync(LoginType.WeGame, CreateWeGameLoginRequest(weGameToken!, false)).ConfigureAwait(false)
-                             : await loginClient.LoginBySessionKey(account.UserName, quickKey!, dcTravel, device).ConfigureAwait(false);
+                             ? await LoginClient.LoginAsync(LoginType.WeGame, CreateWeGameLoginRequest(weGameToken!, false)).ConfigureAwait(false)
+                             : await LoginClient.LoginAsync(LoginType.QuickLogin, new LoginRequest { Account = account.UserName, Secret = quickKey!, DeviceProfile = device }).ConfigureAwait(false);
 
             if (!request.IsWeGame)
                 await PersistQuickKeyAsync(result.OAuthLogin?.QuickLoginSecret).ConfigureAwait(false);
@@ -1253,6 +1223,32 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         {
             quickKeyLock.Release();
         }
+    }
+
+    /// <summary>
+    ///     换大厅前现取一张登录票据: 先用 TGT 换（不算登录）; 登录信息已过期、或手里没有 TGT 时, 用快速登录凭证（WeGame 号用 WeGame 令牌）重新登录一次
+    /// </summary>
+    private async Task<string> RefreshSessionIdAsync()
+    {
+        var oauth = context.LoginResult.OAuthLogin;
+
+        if (oauth is { TGT.Length: > 0, Guid.Length: > 0 })
+        {
+            try
+            {
+                var sessionId = await new LoginChannelContext(oauth.DeviceProfile ?? device).GetSessionIdAsync(oauth.TGT, oauth.Guid).ConfigureAwait(false);
+                redactor.Register(sessionId);
+                return sessionId;
+            }
+            catch (LoginException ex) when (ex.ErrorCode == (int)LoginExceptionCode.OutdatedLoginInfo && CanRefreshByLogin)
+            {
+                Log.Information("[CatHost] 换大厅: TGT 已过期, 用{Credential}重新登录", request.IsWeGame ? " WeGame 令牌" : "快速登录凭证");
+            }
+        }
+        else if (!CanRefreshByLogin)
+            throw new InvalidOperationException("登录信息已过期, 手里没有能重新登录的凭证");
+
+        return await RefreshSessionIdByQuickLoginAsync().ConfigureAwait(false);
     }
 
     /// <summary>
@@ -1420,7 +1416,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
                    : areas.FirstOrDefault(x => string.Equals(nameOf(x), savedAreaName, StringComparison.Ordinal));
     }
 
-    private void SyncAreaFromDcTravel(string areaName)
+    private void SyncArea(string areaName)
     {
         var matched = context?.Areas.FirstOrDefault(x => string.Equals(x.AreaName, areaName, StringComparison.Ordinal));
 
@@ -1704,11 +1700,11 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
             }
         }
 
-        // 接管时没能绑回原端口（或原来就没开成）: 新起的游戏换一个端口重新开跨区, 新进程的命令行会带上它
-        if (restartedFromPid != null && context.DcTravelPort == 0 && dcTravel != null)
+        // 接管时没能绑回原端口（或原来就没开成）: 新起的游戏换一个端口重新开本机接口, 新进程的端口文件会写上它
+        if (restartedFromPid != null && LocalApiPort == 0 && localApi != null)
         {
-            context.DcTravelPort = await dcTravel.StartAsync().ConfigureAwait(false);
-            Log.Information("[CatHost] 崩溃重开前重新打开跨区服务, 端口 {Port}", context.DcTravelPort);
+            await localApi.StartAsync().ConfigureAwait(false);
+            Log.Information("[CatHost] 崩溃重开前重新打开本机接口, 端口 {Port}", LocalApiPort);
             UpdateJobAvailability();
         }
 
@@ -1756,7 +1752,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
             TaskScheduler.Default
         );
 
-        RunningGameRegistry.Register(process, context.InGameAgents, context.DcTravelPort);
+        RunningGameRegistry.Register(process, context.InGameAgents, LocalApiPort);
 
         CompanionAppManager? companionAppManager = null;
 
@@ -1847,7 +1843,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     /// <summary>
     ///     停在选角界面后看着游戏: 有人在游戏里点了进入游戏（不经 Cat）时, 走从选角界面进角色的那条路 —— 编排看到已在世界里,
     ///     报 inWorld 并接着看当前角色, 工作台与服务器随之把会话改回已登录（11-09 悉达凯隐: 到点停号后被手动登回, Cat 两个小时都显示停着）。
-    ///     每次只短暂占闸连模块问一次 WHERE, 闸被跨区等操作占着就等下一轮
+    ///     每次只短暂占闸连模块问一次 WHERE, 闸被别的操作占着就等下一轮
     /// </summary>
     private void StartParkWatch(FFXIVProcess launched, ICatLaunchReporter reporter)
     {
@@ -1898,7 +1894,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     /// <summary>短暂占闸连游戏内模块问一次 WHERE; 闸被占着返回 null</summary>
     private static async Task<string?> ReadWhereAsync(FFXIVProcess launched, CancellationToken token)
     {
-        using var gate = InGame.InGameTravelService.TryEnterGate(launched.ProcessID);
+        using var gate = InGameLobbyService.TryEnterGate(launched.ProcessID);
 
         if (gate == null)
             return null;
@@ -1919,7 +1915,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
             return;
         }
 
-        if (dcTravel == null)
+        if (localApi == null)
         {
             reporter.AutoEnterStopped(CatAutoEnterStopCodes.MODULE_UNAVAILABLE, "这次上号没有开自动进入角色, 停在选角界面后进不回来, 没有登出");
             return;
@@ -1934,11 +1930,11 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
                 running.Cancel();
         }
 
-        using var gate = InGame.InGameTravelService.TryEnterGate(launched.ProcessID);
+        using var gate = InGameLobbyService.TryEnterGate(launched.ProcessID);
 
         if (gate == null)
         {
-            reporter.AutoEnterStopped(CatAutoEnterStopCodes.MODULE_UNAVAILABLE, "游戏内模块正被别的操作占着（跨区等）, 没有登出");
+            reporter.AutoEnterStopped(CatAutoEnterStopCodes.MODULE_UNAVAILABLE, "游戏内模块正被别的操作占着, 没有登出");
             return;
         }
 
@@ -1959,7 +1955,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
             await module.ConnectAsync(10_000, token).ConfigureAwait(false);
             reporter.Stage(CatStages.LEAVING_WORLD);
             Log.Information("[CatHost] 停在选角界面: 角色登出");
-            await InGame.InGameTravelService.LogoutFromWorldAsync(module, token).ConfigureAwait(false);
+            await InGameLobbyService.LogoutFromWorldAsync(module, token).ConfigureAwait(false);
 
             // 登出可能直接落在选角界面, 也可能落在标题界面: 落在标题就点「开始游戏」进选角界面（只点一次）
             var deadline = DateTimeOffset.UtcNow + ParkTimeout;
@@ -2024,7 +2020,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
             return Task.CompletedTask;
         }
 
-        if (dcTravel == null)
+        if (localApi == null)
         {
             reporter.AutoEnterStopped(CatAutoEnterStopCodes.MODULE_UNAVAILABLE, "这次上号没有开自动进入角色");
             return Task.CompletedTask;
@@ -2050,7 +2046,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     {
         var process      = launched.UnderlyingProcess;
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(startToken);
-        var game         = new CatAutoEnterRealGame(process, dcTravel!.Client, context.Areas, context.Area.AreaName, RememberEnteredArea);
+        var game         = new CatAutoEnterRealGame(process, RefreshSessionIdAsync, context.Areas, context.Area.AreaName, RememberEnteredArea);
         var flow         = new CatAutoEnter(game, reporter, target ?? new CatAutoEnterTarget(request.CharacterName, request.CharacterHomeWorld, autoEnter?.EnteredContentId)) { ReadBilling = true };
         var token        = cancellation.Token;
 
@@ -2133,7 +2129,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     private void RememberEnteredArea(string areaName)
     {
         if (!string.Equals(context.Area.AreaName, areaName, StringComparison.Ordinal))
-            SyncAreaFromDcTravel(areaName);
+            SyncArea(areaName);
     }
 
     /// <summary>
@@ -2210,12 +2206,11 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
 
         try
         {
-            launched = launcher.LaunchGame
+            launched = Launcher.LaunchGame
             (
                 StartGame,
                 oauthLogin.SessionID,
                 oauthLogin.SndaID,
-                context.DcTravelPort,
                 context.Area.AreaID,
                 context.Area.AreaLobby,
                 context.Area.AreaGM,
@@ -2337,7 +2332,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
                 RestartNoDalamud          = options.ForceNoDalamud,
                 RestartNoThirdPlugins     = options.NoThirdPlugins,
                 RestartNoPlugins          = options.NoPlugins,
-                DcTravelPort              = context.DcTravelPort,
+                DcTravelPort              = LocalApiPort,
                 SndaId                    = oauth?.SndaID,
                 Tgt                       = await EncryptOrNullAsync(oauth?.TGT).ConfigureAwait(false),
                 Guid                      = await EncryptOrNullAsync(oauth?.Guid).ConfigureAwait(false),

@@ -15,7 +15,7 @@
 
 // ---- 模式 (dllmain.cpp) -------------------------------------------------------
 // 只读模式: 启动器只为读角色和等级而注入时, 注入前写 <ProgramData>\DcMiniLauncher\module-<pid>.mode（readonly）,
-// 模块就不装标题守卫和选角右键菜单。VERSION 的回应里带 mode=readonly|full
+// 模块就不装标题守卫。VERSION 的回应里带 mode=readonly|full
 bool ModuleReadOnly();
 
 // 只装共用配置模式: 模式文件内容为 charconfig（国际服客户端用）。只挂 FileInterface::OpenFile,
@@ -100,13 +100,6 @@ std::string GameKeepAlive(bool enable);
 
 // ⚠ 卸载模块前必须调: 保活线程还在跑的时候 FreeLibrary = 它醒来跳进已解除映射的代码页, 直接把游戏带走
 void GameStopKeepAlive();
-
-// ---- 选角界面右键菜单 (contextmenu.cpp) -------------------------------------
-// 右键角色多一项「超域传送」（超域中再加「超域返回」）, 点击后写 <ProgramData>\DcMiniLauncher\menu-<pid>.json 给游戏内 UI。
-// 装不上（特征码不全等）不影响其它功能。卸载时必须先 Uninstall, 返回 false 就不能 FreeLibrary。
-bool        ContextMenuInstall();
-bool        ContextMenuUninstall();
-std::string ContextMenuStatus();
 
 // ---- 所有角色共用一套游戏配置 (charconfig_hook.cpp) --------------------------
 // 挂 FileInterface::OpenFile: 读共用文件之前放入本机共享目录里这一套的最新版, 写完之后真改了才发布。

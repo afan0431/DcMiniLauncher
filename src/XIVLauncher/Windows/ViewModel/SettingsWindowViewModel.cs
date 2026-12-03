@@ -87,16 +87,6 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
     [ObservableProperty]
     public partial bool EnableHooks { get; set; }
 
-    public bool EnableDcTravel
-    {
-        get;
-        set
-        {
-            _     = value;
-            field = true;
-        }
-    } = true;
-
     #region Minion
 
     /// <summary>
@@ -359,7 +349,6 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
         DalamudInjectionDelayMs                     = App.Settings.DalamudInjectionDelayMS;
         ManualInjectDelayMs                         = App.Settings.ManualInjectDelayMs;
         EnableHooks                                 = App.Settings.DalamudEnabled;
-        EnableDcTravel                              = true;
         MinionInstallPath                           = App.Settings.MinionInstallPath ?? string.Empty;
         MinionId                                    = App.Settings.MinionId          ?? string.Empty;
         MinionPassword                              = App.Settings.MinionPassword    ?? string.Empty;
@@ -511,7 +500,7 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
 
     private async Task RefreshCredTypeOptionsAsync()
     {
-        var isWindowsHelloSupported = true;
+        bool isWindowsHelloSupported;
 
         try
         {

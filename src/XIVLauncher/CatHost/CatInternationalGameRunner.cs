@@ -521,7 +521,7 @@ public sealed class CatInternationalGameRunner(CatLogRedactor redactor, ICatInte
     }
 
     /// <summary>
-    ///     在后台给游戏注入游戏内模块（只读模式: 开管道、应答命令, 不装标题守卫和选角右键菜单; 共用游戏配置在模块里, 是否生效只看本机 machine.json）:
+    ///     在后台给游戏注入游戏内模块（只读模式: 开管道、应答命令, 不装标题守卫; 共用游戏配置在模块里, 是否生效只看本机 machine.json）:
     ///     等窗口出现就注, 不等 Dalamud 和 Minion, 赶在进入角色读配置之前。返回 null = 注入成功; 否则是没注入的原因（游戏照常）
     /// </summary>
     private Task<string?> StartModuleInjection(Process process, CancellationToken startToken)

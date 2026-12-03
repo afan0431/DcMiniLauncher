@@ -10,7 +10,7 @@ namespace
     enum class Mode
     {
         Full,           // 全装
-        ReadOnly,       // 不装标题守卫和选角右键菜单
+        ReadOnly,       // 不装标题守卫
         CharConfigOnly, // 只装共用游戏配置: 不建主线程通道、不开管道
     };
 
@@ -18,7 +18,7 @@ namespace
     Mode    g_mode   = Mode::Full;
 
     // 启动器注入前按 pid 写的模式文件 <ProgramData>\DcMiniLauncher\module-<pid>.mode。没有这个文件 = 照常全装。
-    //   readonly 开头   = 只读模式: 只为读角色和等级而注入时用, 不装标题守卫、不装选角右键菜单, 游戏的行为与没注入时一样
+    //   readonly 开头   = 只读模式: 只为读角色和等级而注入时用, 不装标题守卫, 游戏的行为与没注入时一样
     //   charconfig 开头 = 只装共用游戏配置: 不建主线程通道、不开管道, 其余功能都不装
     Mode ReadModeFile()
     {
@@ -82,23 +82,20 @@ namespace
         }
         else if (g_mode == Mode::ReadOnly)
         {
-            LogF("[module] 只读模式: 不装标题守卫和选角右键菜单");
+            LogF("[module] 只读模式: 不装标题守卫");
         }
         else
         {
             GameStartTitleGuard(); // 常驻: 别让客户端停在标题时飘进片头动画
-            ContextMenuInstall();  // 选角界面右键「跨区旅行」; 装不上只少这一项
         }
 
         PipeServerRun();
 
         // 顺序要紧: 先把自己起的线程收干净, 再还原各处 hook, 最后才谈卸载自己。
-        // 右键菜单的 hook 要在 Tick 之前还原 —— 它安装时借的是主线程通道。
         GameStopKeepAlive();
 
         const bool charConfigRestored = CharConfigUninstall();
-        const bool menuRestored       = ContextMenuUninstall();
-        const bool restored           = MainThreadUninstall() && menuRestored && charConfigRestored;
+        const bool restored           = MainThreadUninstall() && charConfigRestored;
 
         LogF("=== MiniLauncher 模块退出 (窗口已还原=%d) ===", restored ? 1 : 0);
         LogShutdown();

@@ -16,8 +16,6 @@ namespace XIVLauncher.InGame;
 /// </summary>
 public static class CharaSelectReader
 {
-    private const int PIPE_CONNECT_TIMEOUT_MS = 3000;
-
     /// <summary>LoginFlags: DCTraveling / Unk32 —— DCTraveler 把这两个都当「超域中」</summary>
     private const byte LOGIN_FLAG_DC_TRAVELING = 16;
     private const byte LOGIN_FLAG_UNK32        = 32;
@@ -56,60 +54,6 @@ public static class CharaSelectReader
 
             return Entries.FirstOrDefault(x => x.ContentId == SelectedContentId)
                    ?? (Entries.Count == 1 ? Entries[0] : null);
-        }
-    }
-
-    /// <summary>
-    ///     读一次。返回 (快照, 错误)。只要能连上模块就给快照 —— 在哪个界面由调用方判断,
-    ///     因为「标题界面的列表是上一个大区的旧表」这种事只有调用方知道该怎么处理。
-    /// </summary>
-    public static async Task<(Snapshot? Snapshot, string? Error)> ReadAsync(int? pid, CancellationToken cancellationToken)
-    {
-        var game = RunningGameRegistry.Resolve(pid, out var resolveError);
-
-        if (game == null)
-            return (null, resolveError ?? "找不到目标客户端");
-
-        // 模块的管道只允许一个连接, 超域旅行进行中那条连接会一直占着 —— 别去抢, 抢了会卡到超时
-        if (InGameTravelJobs.IsRunning(game.Process.Id))
-            return (null, "这个客户端正在跨区中");
-
-        // 自动进入角色的编排同样占着管道（它占的是换服那把闸）
-        if (InGameTravelService.IsGateHeld(game.Process.Id))
-            return (null, "这个客户端的游戏内模块正忙, 请稍后再试");
-
-        var injectError = MiniModuleInjector.Inject(game.Process);
-
-        if (injectError != null)
-            return (null, $"注入游戏内模块失败: {injectError}");
-
-        try
-        {
-            using var module = new MiniModuleClient(game.Process.Id);
-            await module.ConnectAsync(PIPE_CONNECT_TIMEOUT_MS, cancellationToken).ConfigureAwait(false);
-
-            var response = await module.SendAsync("WHOLIST", cancellationToken).ConfigureAwait(false);
-            var snapshot = Parse(response);
-
-            if (snapshot == null)
-            {
-                // 旧版模块不认识这条命令（FAIL unknown-command）—— 游戏里注着的是升级前的那份 DLL
-                Log.Warning("[CharaSelect] WHOLIST 回应无法解析: {Response}", FirstLine(response));
-                return (null, response.Contains("unknown-command", StringComparison.Ordinal)
-                                  ? "游戏里的模块是旧版, 重启游戏后再试"
-                                  : "读不到选角列表");
-            }
-
-            return (snapshot, null);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            Log.Warning(ex, "[CharaSelect] 读选角列表失败 PID={Pid}", game.Process.Id);
-            return (null, "连不上游戏内模块");
         }
     }
 

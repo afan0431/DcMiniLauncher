@@ -122,7 +122,7 @@ public sealed class CatModuleGameExit : ICatGameExit
 
         while (true)
         {
-            if (!InGameTravelJobs.IsRunning(pid) && InGameTravelService.TryEnterGate(pid) is { } gate)
+            if (InGameLobbyService.TryEnterGate(pid) is { } gate)
                 return gate;
 
             if (clock.Elapsed >= GateTimeout)

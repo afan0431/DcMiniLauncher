@@ -1,10 +1,11 @@
+using System.IO;
 using System.Text;
 using EmbedIO;
 using EmbedIO.Routing;
 using EmbedIO.WebApi;
 using Serilog;
 
-namespace XIVLauncher.DCTravel;
+namespace XIVLauncher.CatHost;
 
 /// <summary>
 ///     本机接口 <c>/cat/…</c> 一次处理的结果: 状态码与 JSON 体（null = 没有体, 如 204）
@@ -34,13 +35,16 @@ public interface ICatLocalEndpoints
 }
 
 /// <summary>
-///     <c>/cat</c> 下的路由。与 <c>/dctravel/ingame-travel</c> 同一信任级别: 只绑 127.0.0.1, 带 <c>Origin</c> 头的请求一律 403;
+///     <c>/cat</c> 下的路由: 只绑 127.0.0.1, 带 <c>Origin</c> 头的请求一律 403;
 ///     另外 <c>Host</c> 头只认 <c>127.0.0.1:&lt;端口&gt;</c>（挡住借 DNS 重绑定从网页打进来的请求）
 /// </summary>
 internal sealed class CatLocalController(Func<ICatLocalEndpoints?> endpoints, int port) : WebApiController
 {
     /// <summary>回报与快照请求体上限</summary>
     public const int MAX_BODY_BYTES = 64 * 1024;
+
+    /// <summary>超上限的请求体最多再读掉这么多: 不读完就回应, 对方还在发时连接会被重置, 收不到 400</summary>
+    private const int MAX_DRAIN_BYTES = 1024 * 1024;
 
     [Route(HttpVerbs.Get, "/job")]
     public async Task GetJob()
@@ -132,7 +136,12 @@ internal sealed class CatLocalController(Func<ICatLocalEndpoints?> endpoints, in
                 break;
 
             if (buffer.Length + read > MAX_BODY_BYTES)
+            {
+                for (var drained = read; read > 0 && drained < MAX_DRAIN_BYTES; drained += read)
+                    read = await Request.InputStream.ReadAsync(chunk).ConfigureAwait(false);
+
                 return null;
+            }
 
             buffer.Write(chunk, 0, read);
         }
@@ -161,7 +170,7 @@ public static class CatLocalJson
 }
 
 /// <summary>
-///     只提供 <c>/cat/…</c> 的独立本机监听（模拟模式用; 真实启动时这些路由挂在 <see cref="DCTravelListener" /> 上）
+///     提供 <c>/cat/…</c> 的本机监听
 /// </summary>
 public sealed class CatLocalListener : IDisposable
 {

@@ -8,9 +8,7 @@ using XIVLauncher.Minion;
 namespace XIVLauncher.InGame;
 
 /// <summary>
-///     记录本启动器起过、且还活着的游戏客户端（F4 用）。
-///     游戏内换大区是从外部（bot 的 HTTP 请求 / 启动器界面）触发的, 那些地方拿不到启动流程里的
-///     <see cref="Process" />, 所以在这里登记一份。按 PID 存, 多开时各是各的。
+///     登记本启动器守着的游戏客户端, 并按进程号落本机接口的端口文件。多开时各是各的。
 /// </summary>
 public static class RunningGameRegistry
 {
@@ -19,16 +17,13 @@ public static class RunningGameRegistry
     private static readonly ConcurrentDictionary<int, Entry> ENTRIES = new();
 
     /// <summary>
-    ///     当前这轮监听用的 DcTravel 端口。启动器一重启端口就换一个（<c>GetAvailablePort()</c>），
-    ///     而认领来的客户端（见 <see cref="AdoptOrphans" />）当初那份端口文件写的是上一轮的端口 ——
-    ///     不重写就是把游戏内 UI 指向一个已经没人听的端口, 它还会把结果缓存下来。
+    ///     本进程当前的本机接口端口; 0 = 没在监听
     /// </summary>
-    public static int CurrentDcTravelPort { get; set; }
+    public static int CurrentLocalApiPort { get; set; }
 
     /// <summary>
-    ///     游戏内 UI（Afan/Minion 的 Lua）要知道往哪个端口发请求。插件是从游戏参数
-    ///     <c>XL.DcTraveler</c> 读的, 但 Minion 的 Lua 读不到游戏参数 —— 所以按 PID 落一个小文件,
-    ///     Lua 用 <c>io.open</c> 就能读到。多开时各是各的。
+    ///     游戏内的 Afan 要知道往哪个端口发请求（取任务单、报进度）: 按 PID 落一个小文件,
+    ///     Lua 用 <c>io.open</c> 就能读到。文件名沿用早先的 <c>dctravel-</c> 前缀, 游戏内那侧按这个名字找。
     ///     <para>
     ///         为什么放 ProgramData 而不是 <c>%TEMP%</c>: Minion 的 Lua 沙箱没有 <c>os.getenv</c>,
     ///         读不到任何环境变量, 所以两边只能约定一个不依赖环境变量的固定路径。
@@ -40,29 +35,29 @@ public static class RunningGameRegistry
             "DcMiniLauncher",
             $"dctravel-{processId}.port");
 
-    public static void Register(Process process, InGameAgents agents, int dcTravelPort = 0)
+    public static void Register(Process process, InGameAgents agents, int localApiPort = 0)
     {
         ENTRIES[process.Id] = new Entry(process, agents);
         Log.Debug("[RunningGame] 登记 PID={Pid} agents={Agents}", process.Id, agents);
 
-        WritePortFile(process.Id, dcTravelPort > 0 ? dcTravelPort : CurrentDcTravelPort);
+        WritePortFile(process.Id, localApiPort > 0 ? localApiPort : CurrentLocalApiPort);
     }
 
-    private static void WritePortFile(int processId, int dcTravelPort)
+    private static void WritePortFile(int processId, int localApiPort)
     {
-        if (dcTravelPort <= 0)
+        if (localApiPort <= 0)
             return;
 
         try
         {
             var portFile = PortFilePath(processId);
             Directory.CreateDirectory(Path.GetDirectoryName(portFile)!);
-            File.WriteAllText(portFile, dcTravelPort.ToString());
-            Log.Debug("[RunningGame] 端口文件已写: {Path} = {Port}", portFile, dcTravelPort);
+            File.WriteAllText(portFile, localApiPort.ToString());
+            Log.Debug("[RunningGame] 端口文件已写: {Path} = {Port}", portFile, localApiPort);
         }
         catch (Exception ex)
         {
-            Log.Warning(ex, "[RunningGame] 写端口文件失败, 游戏内 UI 将找不到启动器");
+            Log.Warning(ex, "[RunningGame] 写端口文件失败, 游戏内将找不到本机接口");
         }
     }
 
@@ -84,102 +79,6 @@ public static class RunningGameRegistry
         catch (Exception ex)
         {
             Log.Debug(ex, "[RunningGame] 删端口文件失败 PID={Pid}", processId);
-        }
-    }
-
-    /// <summary>
-    ///     找出要操作的客户端。<paramref name="processId" /> 给了就用它, 没给就要求当前只有一个活着的客户端 ——
-    ///     多开时不允许猜, 猜错就是把别人的角色换了大区。
-    /// </summary>
-    public static Entry? Resolve(int? processId, out string? error)
-    {
-        Prune();
-
-        if (processId is { } pid)
-        {
-            if (!ENTRIES.ContainsKey(pid))
-                AdoptOrphans();
-
-            if (ENTRIES.TryGetValue(pid, out var wanted))
-            {
-                error = null;
-                return wanted;
-            }
-
-            error = $"PID {pid} 不是本启动器起的游戏客户端（或它已经退出了）";
-            return null;
-        }
-
-        AdoptOrphans();
-
-        var alive = ENTRIES.Values.ToArray();
-
-        switch (alive.Length)
-        {
-            case 0:
-                error = "当前没有本启动器起着的游戏客户端";
-                return null;
-
-            case 1:
-                error = null;
-                return alive[0];
-
-            default:
-                error = $"当前开着 {alive.Length} 个客户端（PID: {string.Join(", ", alive.Select(x => x.Process.Id))}）, 请指定 pid";
-                return null;
-        }
-    }
-
-    /// <summary>
-    ///     认领「本启动器上一次运行起的、现在还活着的」客户端。
-    ///     登记表在内存里, 启动器一重启就空了 —— 而游戏还开着、模块还注在里面, 那种时候
-    ///     游戏内换大区本该照样能用（无人值守场景下启动器被重启是常态）。
-    ///     判据是模块的命名管道还在: <c>\\.\pipe\minilauncher-&lt;pid&gt;</c> 存在 = 那个进程里有我们的模块。
-    /// </summary>
-    private static void AdoptOrphans()
-    {
-        string[] pipes;
-
-        try
-        {
-            pipes = Directory.GetFiles(@"\\.\pipe\", "minilauncher-*");
-        }
-        catch (Exception ex)
-        {
-            Log.Debug(ex, "[RunningGame] 枚举命名管道失败");
-            return;
-        }
-
-        foreach (var process in Process.GetProcessesByName("ffxiv_dx11"))
-        {
-            if (ENTRIES.ContainsKey(process.Id))
-                continue;
-
-            if (!pipes.Any(x => x.EndsWith($"minilauncher-{process.Id}", StringComparison.Ordinal)))
-                continue;
-
-            // 认领来的客户端不知道当初以什么模式起的; 但管道在就说明模块在, 换服要的能力齐了
-            ENTRIES[process.Id] = new Entry(process, InGameAgents.Minion);
-            Log.Information("[RunningGame] 认领了上次留下的客户端 PID={Pid}（模块管道仍在）", process.Id);
-
-            // 正被某个守护进程守着的游戏（有对得上的记录、守护锁在别人手里）: 它的端口由那个守护进程服务, 端口文件不能改;
-            // 其余的（没记录的老游戏、守护进程已不在又没人接管的）端口文件还是上一轮那个端口, 得改写成这一轮的, 否则游戏内 UI 打的是空号
-            if (!IsGuardedElsewhere(process))
-                WritePortFile(process.Id, CurrentDcTravelPort);
-        }
-    }
-
-    private static bool IsGuardedElsewhere(Process process)
-    {
-        try
-        {
-            var startedAt = MinionOccupancy.GetProcessStartedAt(process);
-            return GameRecords.ReadMatching(process.Id, startedAt) is { DcTravelPort: > 0 } record && GameRecords.IsGuarded(process.Id, record.ProcessStartedAt);
-        }
-        catch (Exception ex)
-        {
-            Log.Debug(ex, "[RunningGame] 查 PID={Pid} 有没有守护进程失败, 按没有处理", process.Id);
-            return false;
         }
     }
 
@@ -245,23 +144,6 @@ public static class RunningGameRegistry
             catch (Exception ex)
             {
                 Log.Debug(ex, "[RunningGame] 删残留端口文件失败: {Path}", file);
-            }
-        }
-    }
-
-    private static void Prune()
-    {
-        foreach (var (pid, entry) in ENTRIES)
-        {
-            try
-            {
-                if (entry.Process.HasExited)
-                    Unregister(pid);
-            }
-            catch (Exception ex)
-            {
-                Log.Debug(ex, "[RunningGame] 检查 PID={Pid} 是否退出失败, 当作已退出", pid);
-                Unregister(pid);
             }
         }
     }

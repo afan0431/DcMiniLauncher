@@ -75,10 +75,10 @@ internal sealed partial class InjectionOptionsViewModel : ObservableObject
     }
 
     [ObservableProperty]
-    public partial string CrossDCStatusText { get; set; } = string.Empty;
+    public partial string StatusText { get; set; } = string.Empty;
 
     [ObservableProperty]
-    public partial string CrossDCStatusDetail { get; set; } = string.Empty;
+    public partial string StatusDetail { get; set; } = string.Empty;
 
     /// <summary>
     ///     从配置回填开关和卡 —— 设置保存后要调一次
@@ -186,16 +186,12 @@ internal sealed partial class InjectionOptionsViewModel : ObservableObject
     {
         if (WithMinion && !Minion.FromWorkbench && Minion.Choices.GroupLoadError != null)
         {
-            CrossDCStatusText   = "Minion 分组读取失败";
-            CrossDCStatusDetail = Minion.Choices.GroupLoadError;
+            StatusText   = "Minion 分组读取失败";
+            StatusDetail = Minion.Choices.GroupLoadError;
             return;
         }
 
-        (CrossDCStatusText, CrossDCStatusDetail) = (WithDalamud, WithMinion) switch
-        {
-            (true, _)      => ("超域传送: Dalamud 插件", "超域传送由 DCTravelerX 插件在游戏内完成"),
-            (false, true)  => ("超域传送: Minion 模式", "超域传送由启动器注入的模块在游戏内完成（只 Minion 模式）"),
-            (false, false) => ("超域传送: 不可用", "没有任何游戏内代理, 本次启动无法游戏内超域传送")
-        };
+        StatusText   = string.Empty;
+        StatusDetail = string.Empty;
     }
 }

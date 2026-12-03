@@ -27,12 +27,6 @@ public sealed class CatUiGuardGame
 
     /// <summary>当前的登录凭证（明文 TGT、guid）; 进入守护和交接时各取一次, 写记录前加密</summary>
     public Func<(string? Tgt, string? Guid)> Credentials { get; init; } = () => (null, null);
-
-    /// <summary>当前的盛趣跨区网页会话（明文 nsessionid）; 交接时取, 写记录前加密</summary>
-    public Func<string?> TravelSession { get; init; } = () => null;
-
-    /// <summary>跨区监听是否开着</summary>
-    public Func<bool> TravelListening { get; init; } = () => false;
 }
 
 /// <summary>
@@ -199,7 +193,6 @@ public sealed class CatUiGuard : ICatRpcHandler
                                       {
                                           Tgt = await encryptOrNull(tgt).ConfigureAwait(false),
                                           Guid = await encryptOrNull(guid).ConfigureAwait(false),
-                                          DcTravelSession = null,
                                           GuardPid = Environment.ProcessId,
                                           GuardStartedAt = GameRecordWriter.SelfStartedAt,
                                           UpdatedAt = DateTimeOffset.UtcNow
@@ -312,23 +305,8 @@ public sealed class CatUiGuard : ICatRpcHandler
         if (accountsCredType == CredType.WindowsHello)
             return CatUiHandOffResult.Rejected(CatCodes.UNSUPPORTED, "账号库使用 Windows Hello 加密, 无人值守的接管进程解不开凭证");
 
-        // 账号库不加密时记录里不存 TGT 和网页会话, 接管方续不上跨区
-        if (accountsCredType == CredType.NoEncryption && guarded.Any(x => SafeInvoke(x.TravelListening)))
-            return CatUiHandOffResult.Rejected(CatCodes.UNSUPPORTED, "账号库没有加密, 守护记录里不存登录凭证, 交接后游戏内跨区会不可用");
-
         if (guarded.FirstOrDefault(x => !records.TryGetRecorded(x.Record.Pid, out _)) is { } unrecorded)
             return CatUiHandOffResult.Rejected(CatCodes.GAME_NOT_FOUND, $"游戏 {unrecorded.Record.Pid} 没有守护记录, 交接后没有进程接得了");
-
-        // 不再接新的换大区（做到一半会被进程退出截断）; 已有一次在进行就等它结束
-        var held = new List<int>();
-
-        foreach (var game in guarded)
-        {
-            if (!InGameTravelJobs.TryHold(game.Record.Pid))
-                return RejectAndRelease(held, CatCodes.BUSY, $"游戏 {game.Record.Pid} 的游戏内跨区正在进行, 等它结束再交接");
-
-            held.Add(game.Record.Pid);
-        }
 
         var handed = new List<CatUiHandedGame>();
 
@@ -346,13 +324,11 @@ public sealed class CatUiGuard : ICatRpcHandler
                                       return null;
 
                                   var (tgt, guid) = game.Credentials();
-                                  var session     = game.TravelSession();
 
                                   rewritten = record with
                                   {
                                       Tgt = await encryptOrNull(tgt).ConfigureAwait(false) ?? record.Tgt,
                                       Guid = await encryptOrNull(guid).ConfigureAwait(false) ?? record.Guid,
-                                      DcTravelSession = await encryptOrNull(session).ConfigureAwait(false),
                                       UpdatedAt = DateTimeOffset.UtcNow
                                   };
 
@@ -361,14 +337,14 @@ public sealed class CatUiGuard : ICatRpcHandler
                           ).ConfigureAwait(false);
 
             if (!written || rewritten == null)
-                return RejectAndRelease(held, CatCodes.GAME_NOT_FOUND, $"游戏 {pid} 的守护记录读不到或写不进去, 交接后没有进程接得了");
+                return CatUiHandOffResult.Rejected(CatCodes.GAME_NOT_FOUND, $"游戏 {pid} 的守护记录读不到或写不进去, 交接后没有进程接得了");
 
             handed.Add(new CatUiHandedGame(pid, CatProtocol.FormatTimestamp(rewritten.ProcessStartedAt), rewritten.AccountName, rewritten.MinionFingerprint));
         }
 
         // 写记录期间游戏退出了（多半是崩了）: 接管方接不了已经退出的游戏, 由本进程照常处理崩溃重开或收尾
         if (guarded.FirstOrDefault(HasExited) is { } gone)
-            return RejectAndRelease(held, CatCodes.BUSY, $"游戏 {gone.Record.Pid} 刚退出（可能开着崩溃对话框）, 稍后再试");
+            return CatUiHandOffResult.Rejected(CatCodes.BUSY, $"游戏 {gone.Record.Pid} 刚退出（可能开着崩溃对话框）, 稍后再试");
 
         lock (gate)
         {
@@ -377,7 +353,7 @@ public sealed class CatUiGuard : ICatRpcHandler
         }
 
         if (!HandedOff)
-            return RejectAndRelease(held, CatCodes.BUSY, "有游戏正在启动（起游戏、挂 Minion 或注入模块）, 稍后再试");
+            return CatUiHandOffResult.Rejected(CatCodes.BUSY, "有游戏正在启动（起游戏、挂 Minion 或注入模块）, 稍后再试");
 
         Log.Information
         (
@@ -389,13 +365,6 @@ public sealed class CatUiGuard : ICatRpcHandler
         return new CatUiHandOffResult(true, Games: handed);
     }
 
-    private static CatUiHandOffResult RejectAndRelease(List<int> held, string code, string message)
-    {
-        foreach (var pid in held)
-            InGameTravelJobs.Release(pid);
-
-        return CatUiHandOffResult.Rejected(code, message);
-    }
 
     /// <summary>
     ///     交接已定: 等回复送到、删描述文件, 然后结束本进程（不做任何收尾）

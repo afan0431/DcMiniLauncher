@@ -7,7 +7,7 @@ namespace XIVLauncher.CatHost;
 /// <summary>
 ///     游戏内模块的注入策略。
 ///     国服真实游戏一律注入模块（共用游戏配置在模块里, 是否生效只看本机 machine.json）; 模式按启动方式定:
-///     完整模式装标题守卫和选角右键菜单, 只读模式不装, 游戏的行为与没注入时一样。模块已经在了就不再注入, 模式也不变
+///     完整模式装标题守卫, 只读模式不装, 游戏的行为与没注入时一样。模块已经在了就不再注入, 模式也不变
 /// </summary>
 public static class CatModuleInjection
 {

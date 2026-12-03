@@ -45,7 +45,7 @@ internal sealed class CatInternationalAutoEnter : ICatAutoEnterGame, IDisposable
     public TimeSpan Elapsed => clock.Elapsed;
 
     /// <inheritdoc />
-    public bool ModuleBusy => gate == null && InGameTravelService.IsGateHeld(process.Id);
+    public bool ModuleBusy => gate == null && InGameLobbyService.IsGateHeld(process.Id);
 
     /// <inheritdoc />
     public bool HasExited
@@ -74,7 +74,7 @@ internal sealed class CatInternationalAutoEnter : ICatAutoEnterGame, IDisposable
     {
         if (module == null)
         {
-            gate ??= InGameTravelService.TryEnterGate(process.Id) ?? throw new InvalidOperationException("游戏内插件正被别的操作占用");
+            gate ??= InGameLobbyService.TryEnterGate(process.Id) ?? throw new InvalidOperationException("游戏内插件正被别的操作占用");
 
             var client = new MiniModuleClient(process.Id);
 

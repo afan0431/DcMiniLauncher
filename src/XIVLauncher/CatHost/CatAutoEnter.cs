@@ -1199,7 +1199,7 @@ public sealed class CatAutoEnter
         if (!entry.DcTraveling)
             return null;
 
-        var world = worlds.FirstOrDefault(x => string.Equals(x.Code, entry.CurrentWorldCode, StringComparison.OrdinalIgnoreCase))
+        var world = worlds.FirstOrDefault(x => WorldMatches(entry.CurrentWorldCode, x.Code, null))
                     ?? throw new StopException
                     (
                         CatAutoEnterStopCodes.SWITCH_AREA_FAILED,
@@ -1242,7 +1242,7 @@ public sealed class CatAutoEnter
     }
 
     private static string? WorldName(IReadOnlyList<CatAutoEnterWorld> worlds, string? code) =>
-        string.IsNullOrEmpty(code) ? null : worlds.FirstOrDefault(x => string.Equals(x.Code, code, StringComparison.OrdinalIgnoreCase))?.Name;
+        string.IsNullOrEmpty(code) ? null : worlds.FirstOrDefault(x => WorldMatches(code, x.Code, null))?.Name;
 
     private static string FirstNonEmpty(params string?[] values) =>
         values.FirstOrDefault(x => !string.IsNullOrEmpty(x)) ?? string.Empty;

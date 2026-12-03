@@ -14,7 +14,11 @@ public sealed class StaticLoginChannel
     public        LoginType Type => LoginType.Static;
     private const int       AUTO_LOGIN_KEEP_DAYS = 30;
 
-    public async Task<LoginResult> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default)
+    public async Task<LoginResult> LoginAsync
+    (
+        LoginRequest      request,
+        CancellationToken cancellationToken = default
+    )
     {
         var guid       = await context.GetGuidAsync(cancellationToken).ConfigureAwait(false);
         var macAddress = request.DeviceProfile.MacHash;
@@ -58,13 +62,20 @@ public sealed class StaticLoginChannel
                 (tgt, autoLoginSessionKey) = await context.AccountGroupLoginAsync(tgt, sndaId, AUTO_LOGIN_KEEP_DAYS, cancellationToken).ConfigureAwait(false);
         }
 
-        context.BindLoginSessionRefresh(request.LoginSessionRefreshSink, tgt, guid);
         return LoginChannelContext.BuildOkLoginResult(request.Account, sndaId, null, autoLoginSessionKey, LoginType.Static, tgt, guid, request.DeviceProfile);
     }
 
-    private async Task<LoginResponse> LoginByStaticCaptchaAsync(LoginRequest request, string guid, LoginResponse result, CancellationToken cancellationToken)
+    private async Task<LoginResponse> LoginByStaticCaptchaAsync
+    (
+        LoginRequest      request,
+        string            guid,
+        LoginResponse     result,
+        CancellationToken cancellationToken
+    )
     {
-        var captchaGuid = !string.IsNullOrWhiteSpace(result.Data.Guid) ? result.Data.Guid : guid;
+        var captchaGuid = !string.IsNullOrWhiteSpace(result.Data.Guid) ?
+                              result.Data.Guid :
+                              guid;
 
         while (NeedsStaticCaptcha(result))
         {
@@ -83,13 +94,17 @@ public sealed class StaticLoginChannel
                 captchaGuid = result.Data.Guid;
         }
 
-        if (string.IsNullOrWhiteSpace(result.Data.Tgt))
-            throw new LoginException((int)LoginExceptionCode.StaticNeedCaptcha, "登录验证码校验完成后，服务端没有返回登录票据。");
-
-        return result;
+        return string.IsNullOrWhiteSpace(result.Data.Tgt) ?
+                   throw new LoginException((int)LoginExceptionCode.StaticNeedCaptcha, "登录验证码校验完成后，服务端没有返回登录票据。") :
+                   result;
     }
 
-    private async Task<LoginResponse> LoginBySafePhoneSmsAsync(LoginRequest request, LoginResponse staticLoginResponse, CancellationToken cancellationToken)
+    private async Task<LoginResponse> LoginBySafePhoneSmsAsync
+    (
+        LoginRequest      request,
+        LoginResponse     staticLoginResponse,
+        CancellationToken cancellationToken
+    )
     {
         request.ShowLoginMessage?.Invoke("检测到安全手机验证，正在准备短信验证流程…");
 
@@ -142,7 +157,8 @@ public sealed class StaticLoginChannel
 
         request.ShowLoginMessage?.Invoke("正在校验安全手机短信验证码…");
 
-        var confirmLoginResult = await context.ConfirmSafePhoneLoginAsync(request.Account, flowId, verifyCode.Trim(), request.QuickLoginEnabled, cancellationToken).ConfigureAwait(false);
+        var confirmLoginResult = await context.ConfirmSafePhoneLoginAsync
+                                     (request.Account, flowId, verifyCode.Trim(), request.QuickLoginEnabled, cancellationToken).ConfigureAwait(false);
         if (confirmLoginResult.ReturnCode != 0 || confirmLoginResult.ErrorType != 0)
             throw new LoginException(confirmLoginResult.ReturnCode, confirmLoginResult.Data.FailReason);
 
@@ -153,23 +169,39 @@ public sealed class StaticLoginChannel
         return confirmLoginResult;
     }
 
-    private static bool RequiresCaptchaChallenge(LoginResponse result) =>
-        result.Data.CaptchaParams != null
-        || !string.IsNullOrWhiteSpace(result.Data.CheckCodeUrl)
-        || !string.IsNullOrWhiteSpace(result.Data.CheckCodeSessionKey)
-        || !string.IsNullOrWhiteSpace(result.Data.PicUrl);
+    private static bool RequiresCaptchaChallenge
+    (
+        LoginResponse result
+    ) =>
+        result.Data.CaptchaParams != null                           ||
+        !string.IsNullOrWhiteSpace(result.Data.CheckCodeUrl)        ||
+        !string.IsNullOrWhiteSpace(result.Data.CheckCodeSessionKey) ||
+        !string.IsNullOrWhiteSpace(result.Data.PicUrl);
 
-    private static bool NeedsStaticCaptcha(LoginResponse result) =>
-        string.IsNullOrWhiteSpace(result.Data.Tgt)
-        && HasCaptchaImage(result);
+    private static bool NeedsStaticCaptcha
+    (
+        LoginResponse result
+    ) =>
+        string.IsNullOrWhiteSpace(result.Data.Tgt) && HasCaptchaImage(result);
 
-    private static bool HasCaptchaImage(LoginResponse result) =>
+    private static bool HasCaptchaImage
+    (
+        LoginResponse result
+    ) =>
         !string.IsNullOrWhiteSpace(GetCaptchaImageUrl(result));
 
-    private static string? GetCaptchaImageUrl(LoginResponse result) =>
-        !string.IsNullOrWhiteSpace(result.Data.PicUrl) ? result.Data.PicUrl : result.Data.CheckCodeUrl;
+    private static string? GetCaptchaImageUrl
+    (
+        LoginResponse result
+    ) =>
+        !string.IsNullOrWhiteSpace(result.Data.PicUrl) ?
+            result.Data.PicUrl :
+            result.Data.CheckCodeUrl;
 
-    private static string BuildCaptchaRequiredMessage(LoginResponse result)
+    private static string BuildCaptchaRequiredMessage
+    (
+        LoginResponse result
+    )
     {
         var builder = new StringBuilder("当前账号命中了安全手机风控，但发送短信前还需要先完成额外验证码挑战，暂未支持这一分支。");
 
@@ -182,19 +214,27 @@ public sealed class StaticLoginChannel
         return builder.ToString();
     }
 
-    private static string BuildSmsPendingMessage(LoginResponse result)
-    {
-        if (!string.IsNullOrWhiteSpace(result.Data.MobileMask))
-            return $"检测到安全手机验证，验证码将发送至 {result.Data.MobileMask}。";
+    private static string BuildSmsPendingMessage
+    (
+        LoginResponse result
+    ) =>
+        !string.IsNullOrWhiteSpace(result.Data.MobileMask) ?
+            $"检测到安全手机验证，验证码将发送至 {result.Data.MobileMask}。" :
+            "检测到安全手机验证，正在请求发送短信验证码…";
 
-        return "检测到安全手机验证，正在请求发送短信验证码…";
-    }
-
-    private static string BuildSmsInputPrompt(LoginResponse result)
+    private static string BuildSmsInputPrompt
+    (
+        LoginResponse result
+    )
     {
         var builder = new StringBuilder();
 
-        builder.AppendLine(!string.IsNullOrWhiteSpace(result.Data.SafePhoneTip) ? result.Data.SafePhoneTip : "当前登录需要通过安全手机短信完成验证。");
+        builder.AppendLine
+        (
+            !string.IsNullOrWhiteSpace(result.Data.SafePhoneTip) ?
+                result.Data.SafePhoneTip :
+                "当前登录需要通过安全手机短信完成验证。"
+        );
 
         if (!string.IsNullOrWhiteSpace(result.Data.MobileMask))
             builder.AppendLine($"验证码将发送至 {result.Data.MobileMask}。");
@@ -203,11 +243,17 @@ public sealed class StaticLoginChannel
         return builder.ToString();
     }
 
-    private async Task<LoginCaptchaChallenge> BuildStaticCaptchaPromptAsync(LoginResponse result, CancellationToken cancellationToken)
+    private async Task<LoginCaptchaChallenge> BuildStaticCaptchaPromptAsync
+    (
+        LoginResponse     result,
+        CancellationToken cancellationToken
+    )
     {
-        var imageUrl   = GetCaptchaImageUrl(result);
-        var imageBytes = imageUrl != null ? await context.DownloadCaptchaImageAsync(imageUrl, cancellationToken).ConfigureAwait(false) : null;
-        var builder    = new StringBuilder("静态密码登录需要输入验证码。");
+        var imageUrl = GetCaptchaImageUrl(result);
+        var imageBytes = imageUrl != null ?
+                             await context.DownloadCaptchaImageAsync(imageUrl, cancellationToken).ConfigureAwait(false) :
+                             null;
+        var builder = new StringBuilder("静态密码登录需要输入验证码。");
 
         if (!string.IsNullOrWhiteSpace(result.Data.FailReason))
             builder.Append($"\n提示：{result.Data.FailReason}");
@@ -219,9 +265,9 @@ public sealed class StaticLoginChannel
             Title      = "登录验证码",
             Prompt     = builder.ToString(),
             ImageBytes = imageBytes,
-            RefreshAsync = imageUrl == null
-                               ? null
-                               : refreshCancellationToken => BuildStaticCaptchaPromptAsync(result, refreshCancellationToken)
+            RefreshAsync = imageUrl == null ?
+                               null :
+                               refreshCancellationToken => BuildStaticCaptchaPromptAsync(result, refreshCancellationToken)
         };
     }
 }

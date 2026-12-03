@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO;
-using XIVLauncher.DCTravel;
 using XIVLauncher.Minion;
 
 namespace XIVLauncher.CatHost;

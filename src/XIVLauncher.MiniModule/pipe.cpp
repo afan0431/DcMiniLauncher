@@ -139,9 +139,6 @@ namespace
         if (command.rfind("DIALOG ", 0) == 0)
             return GameDialog(command.substr(7));
 
-        if (command == "MENUSTATUS")
-            return ContextMenuStatus();
-
         // 共用游戏配置: 挂钩状态、当前配置套、最近几次放入/发布/丢弃
         if (command == "CHARCONFIG")
             return CharConfigStatus();

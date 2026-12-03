@@ -38,7 +38,7 @@ foreach ($dir in @($objDir, $outDir)) {
 # 游戏进程里不保证有对应版本的 VC 运行时 DLL, 所以静态链接 (/MT), 让模块自带
 $optimize = if ($Configuration -eq 'Debug') { '/Od /DDEBUG' } else { '/O2 /DNDEBUG' }
 
-$sources  = 'dllmain.cpp log.cpp mainthread.cpp pipe.cpp sigscan.cpp game.cpp contextmenu.cpp charconfig_core.cpp charconfig_hook.cpp'
+$sources  = 'dllmain.cpp log.cpp mainthread.cpp pipe.cpp sigscan.cpp game.cpp charconfig_core.cpp charconfig_hook.cpp'
 $libs     = 'user32.lib advapi32.lib bcrypt.lib shell32.lib ole32.lib'
 
 # ⚠ /Fo 的目录必须以 `/` 收尾, 不能是 `\`: MSVC 的 argv 解析把 `\"` 当转义引号,
