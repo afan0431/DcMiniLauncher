@@ -13,7 +13,7 @@
     mc:Ignorable="d"
     Title="XIVLauncherCN (Soil)"
     Width="780"
-    Height="580"
+    Height="588"
     ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen"
     Icon="pack://application:,,,/Resources/dalamud_icon.ico"
     TextElement.Foreground="{DynamicResource MaterialDesign.Brush.Foreground}"
@@ -23,7 +23,7 @@
 
     <components:ChromeWindow.Resources>
         <system:Double x:Key="BannerCardWidth">450</system:Double>
-        <system:Double x:Key="BannerCardHeight">250</system:Double>
+        <system:Double x:Key="BannerCardHeight">241</system:Double>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
     </components:ChromeWindow.Resources>
 
@@ -35,7 +35,7 @@
 
         <components:TitleBar Grid.Row="0" />
 
-        <Grid Grid.Row="1" Margin="10,6,10,10">
+        <Grid Grid.Row="1" Margin="12,4,12,12">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -54,13 +54,13 @@
                                           Grid.Row="0"
                                           Grid.Column="0"
                                           Width="{DynamicResource BannerCardWidth}"
-                                          Height="{DynamicResource BannerCardHeight}" />
+                                          BannerHeight="{DynamicResource BannerCardHeight}" />
 
                 <!-- 新闻列表 -->
                 <main:NewsListControl x:Name="NewsList"
                                       Grid.Row="1"
                                       Grid.Column="0"
-                                      Margin="0,12,0,4"
+                                      Margin="0,6,0,0"
                                       Width="{DynamicResource BannerCardWidth}" />
 
                 <!-- 登录卡片 -->
@@ -68,8 +68,8 @@
                                        Grid.Row="0"
                                        Grid.RowSpan="2"
                                        Grid.Column="1"
-                                       Width="280"
-                                       Margin="8,0,0,4" />
+                                       HorizontalAlignment="Stretch"
+                                       Margin="12,0,0,0" />
 
                 <!-- 本次注入（Dalamud / Minion / 都注 / 都不注）, 只在登录后的主页面显示。
                      边距与登录卡片一致, 卡片上下沿对齐；内部行结构对齐卡片内容, 见控件本体 -->
@@ -84,6 +84,8 @@
                     Identifier="MaintenanceQueueDialogHost"
                     x:Name="MaintenanceQueueDialogHost"
                     IsOpen="{Binding IsLoadingDialogOpen}"
+                    Grid.Row="0"
+                    Grid.Column="0"
                     Grid.RowSpan="2"
                     Grid.ColumnSpan="2">
                     <materialDesign:DialogHost.DialogContent>

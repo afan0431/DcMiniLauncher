@@ -7,7 +7,6 @@ using Velopack.Sources;
 using XIVLauncher.CatHost;
 using XIVLauncher.Common.Constant;
 using XIVLauncher.Common.Http;
-using XIVLauncher.Common.Network;
 using XIVLauncher.Settings;
 using XIVLauncher.Support;
 using XIVLauncher.Windows;
@@ -16,8 +15,7 @@ namespace XIVLauncher.Update;
 
 internal class UpdateOrchestrator
 (
-    LauncherSettingsV3          settings,
-    INetworkEnvironmentService? networkEnvironmentService = null
+    LauncherSettingsV3 settings
 )
 {
     /// <summary>有游戏在由 Cat 运行时给用户看的提示</summary>
@@ -59,28 +57,23 @@ internal class UpdateOrchestrator
 
         try
         {
-            var networkEnvironmentTask =
-                (networkEnvironmentService ?? NetworkEnvironmentService.Shared).GetCurrentAsync();
             var updateOptions = new UpdateOptions
             {
                 ExplicitChannel       = "win",
                 AllowVersionDowngrade = false
             };
 
-            var downloader         = new XLHttpClientFileDownloader();
-            var networkEnvironment = await networkEnvironmentTask;
-            var updateBaseURL      = Links.LAUNCHER_DISTRIBUTE_BASE_URL;
+            var downloader = new XLHttpClientFileDownloader();
 
             Log.Information
             (
-                "网络区域 {Region}, 使用 XIVLauncher 发行源 {UpdateBaseURL}",
-                networkEnvironment.Region,
-                updateBaseURL
+                "使用 XIVLauncher 发行源 {UpdateBaseUrl}",
+                Links.LAUNCHER_DISTRIBUTE_BASE_URL
             );
 
             var updateSource = new SimpleWebSource
             (
-                updateBaseURL,
+                Links.LAUNCHER_DISTRIBUTE_BASE_URL,
                 downloader
             );
 

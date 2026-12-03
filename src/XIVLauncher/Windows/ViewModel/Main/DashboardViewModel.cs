@@ -7,45 +7,22 @@ using XIVLauncher.Login.Models;
 
 namespace XIVLauncher.Windows.ViewModel.Main;
 
-public sealed partial class DashboardViewModel : ObservableObject
+public sealed partial class DashboardViewModel
+(
+    Action<LoginAfterAction>   requestStartGameAction,
+    Action                     requestSwitchAccountAction,
+    Action                     requestOpenDCTravelAction,
+    Action                     requestOpenDeviceProfileAction,
+    Func<string, string, Task> requestOpenAuthenticatedSiteAction,
+    Action<LoginArea>          requestSetAreaAction
+)
+    : ObservableObject
 {
-    private readonly Action<LoginAfterAction>   requestStartGameAction;
-    private readonly Action                     requestSwitchAccountAction;
-    private readonly Action                     requestOpenDCTravelAction;
-    private readonly Action                     requestOpenDeviceProfileAction;
-    private readonly Func<string, string, Task> requestOpenAuthenticatedSiteAction;
-    private readonly Action<LoginArea>          requestSetAreaAction;
-
-    public DashboardViewModel
-    (
-        Action<LoginAfterAction>   requestStartGameAction,
-        Action                     requestSwitchAccountAction,
-        Action                     requestOpenDCTravelAction,
-        Action                     requestOpenDeviceProfileAction,
-        Func<string, string, Task> requestOpenAuthenticatedSiteAction,
-        Action<LoginArea>          requestSetAreaAction
-    )
-    {
-        this.requestStartGameAction             = requestStartGameAction;
-        this.requestSwitchAccountAction         = requestSwitchAccountAction;
-        this.requestOpenDCTravelAction          = requestOpenDCTravelAction;
-        this.requestOpenDeviceProfileAction     = requestOpenDeviceProfileAction;
-        this.requestOpenAuthenticatedSiteAction = requestOpenAuthenticatedSiteAction;
-        this.requestSetAreaAction               = requestSetAreaAction;
-
-        Areas = [];
-    }
-
-    public ObservableCollection<LoginArea> Areas { get; }
+    public ObservableCollection<LoginArea> Areas { get; } = [];
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SwitchAccountCommand))]
     public partial bool IsSwitchingAccount { get; set; }
-
-    partial void OnIsSwitchingAccountChanged
-    (
-        bool value
-    ) =>
-        SwitchAccountCommand.NotifyCanExecuteChanged();
 
     [ObservableProperty]
     public partial string AccountName { get; set; } = string.Empty;
@@ -140,6 +117,36 @@ public sealed partial class DashboardViewModel : ObservableObject
         requestOpenAuthenticatedSiteAction(Links.SDO_SHOPPING_URL, SdoInfos.SHOPPING_APP_ID);
 
     [RelayCommand]
-    private void OpenOfficialAccount() =>
-        Process.Start(new ProcessStartInfo(Links.SDO_BILIBILI_URL) { UseShellExecute = true });
+    private Task OpenGiftsStation() =>
+        requestOpenAuthenticatedSiteAction(Links.SDO_GIFTS_STATION_URL, SdoInfos.PAYMENT_APP_ID);
+
+    [RelayCommand]
+    private Task OpenRisingStones() =>
+        requestOpenAuthenticatedSiteAction
+        (
+            $"{Links.RISING_STONE_LOGIN_URL}?redirectUrl={Uri.EscapeDataString(Links.RISING_STONE_URL)}",
+            SdoInfos.RISING_STONES_APP_ID
+        );
+
+    [RelayCommand]
+    private Task OpenSupplyStation() =>
+        requestOpenAuthenticatedSiteAction(Links.SDO_SUPPLY_STATION_URL, SdoInfos.APP_ID);
+
+    [RelayCommand]
+    private static void OpenExternalSite
+    (
+        string? url
+    )
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return;
+
+        Process.Start
+        (
+            new ProcessStartInfo(url)
+            {
+                UseShellExecute = true
+            }
+        );
+    }
 }

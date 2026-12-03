@@ -3,7 +3,6 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using Newtonsoft.Json;
-using XIVLauncher.Common.Network;
 using XIVLauncher.Dalamud;
 using Xunit;
 
@@ -72,7 +71,7 @@ public sealed class DalamudConfirmedLocalTests : IDisposable
     }
 
     private DalamudUpdater OfflineUpdater() =>
-        new(Addon, Runtime, Assets, new FixedNetwork(), new HttpClient(new RefusingHandler()));
+        new(Addon, Runtime, Assets, new HttpClient(new RefusingHandler()));
 
     private static DalamudUpdater RunToEnd(DalamudUpdater updater)
     {
@@ -181,15 +180,6 @@ public sealed class DalamudConfirmedLocalTests : IDisposable
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             throw new HttpRequestException("远程主机强迫关闭了一个现有的连接。");
-    }
-
-    private sealed class FixedNetwork : INetworkEnvironmentService
-    {
-        private static readonly NetworkEnvironmentInfo Info = new(NetworkRegion.ChineseMainland, "CN", DateTimeOffset.UtcNow);
-
-        public Task<NetworkEnvironmentInfo> GetCurrentAsync(CancellationToken cancellationToken = default) => Task.FromResult(Info);
-
-        public Task<NetworkEnvironmentInfo> RefreshAsync(CancellationToken cancellationToken = default) => Task.FromResult(Info);
     }
 
     private sealed class FixedGameVersion(string version) : IDalamudGameVersionProvider
