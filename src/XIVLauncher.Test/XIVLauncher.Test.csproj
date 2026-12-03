@@ -30,6 +30,6 @@
 
     <ItemGroup>
         <ProjectReference Include="..\XIVLauncher\XIVLauncher.csproj" />
-        <ProjectReference Include="..\XIVLauncher.GamePatchV3\XIVLauncher.GamePatchV3.csproj" />
+        <ProjectReference Include="..\XIVLauncher.GamePatch\XIVLauncher.GamePatch.csproj" />
     </ItemGroup>
 </Project>

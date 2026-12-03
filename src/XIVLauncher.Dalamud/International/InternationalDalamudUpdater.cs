@@ -1,5 +1,5 @@
 // 移植自 goatcorp/FFXIVQuickLauncher（GPL-3.0）提交 a6f33a9:
-//   src/XIVLauncher.Common/Dalamud/DalamudUpdater.cs（本体与 .NET 运行时）、AssetManager.cs（资源包）。
+//   src/XIVLauncher.Core/Dalamud/DalamudUpdater.cs（本体与 .NET 运行时）、AssetManager.cs（资源包）。
 // 各方法注明原文件行号。相对原版的改动:
 //   - 不做测试分支（betaKind / betaKey）, 只取 release;
 //   - 状态与等待方式对齐本项目的 IDalamudUpdater（由 DalamudSession 使用）, 进度交给 IDalamudProgressSink;
@@ -13,9 +13,9 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using Newtonsoft.Json;
 using Serilog;
-using XIVLauncher.Common;
-using XIVLauncher.Common.Constant;
-using XIVLauncher.Common.Util;
+using XIVLauncher.Core;
+using XIVLauncher.Core.Constants;
+using XIVLauncher.Core.Utilities;
 
 namespace XIVLauncher.Dalamud.International;
 
@@ -134,14 +134,10 @@ public sealed class InternationalDalamudUpdater : IDalamudUpdater, IDisposable
     }
 
     /// <inheritdoc />
-    public void WaitForCompletion()
+    public Task WaitForCompletionAsync()
     {
-        Task? current;
-
         lock (runLock)
-            current = updateTask;
-
-        current?.GetAwaiter().GetResult();
+            return updateTask ?? Task.CompletedTask;
     }
 
     /// <inheritdoc />

@@ -3,14 +3,16 @@ using System.IO;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using XIVLauncher.Account.Cred;
-using XIVLauncher.Common;
-using XIVLauncher.Common.Constant;
-using XIVLauncher.Common.Util;
-using XIVLauncher.CompanionApp;
+using XIVLauncher.Accounts;
+using XIVLauncher.Accounts.Cred;
+using XIVLauncher.Core;
+using XIVLauncher.Core.Constants;
+using XIVLauncher.Core.Utilities;
+using XIVLauncher.Game.CompanionApp;
 using XIVLauncher.Dalamud;
 using XIVLauncher.Minion;
 using XIVLauncher.Login.WeGame;
+using XIVLauncher.Settings;
 using XIVLauncher.Windows.Services;
 
 namespace XIVLauncher.Windows.ViewModel;
@@ -23,10 +25,8 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
     public bool CanEditSelectedCompanionApp =>
         SelectedCompanionAppEntry?.CompanionApp != null;
 
-    public Visibility GamePathWarningVisibility =>
-        string.IsNullOrWhiteSpace(GamePathWarningMessage) ?
-            Visibility.Collapsed :
-            Visibility.Visible;
+    public bool GamePathWarningVisibility =>
+        !string.IsNullOrWhiteSpace(GamePathWarningMessage);
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(OpenBackupToolCommand))]
@@ -224,17 +224,29 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
 
     private const int BYTES_TO_MB = 1048576;
 
-    private readonly IDialogService         _dialogService;
-    private readonly IExternalLaunchService _externalLaunchService;
+    private readonly IAccountService        accountService;
+    private readonly AppPaths               appPaths;
+    private readonly ICredentialService     credentialService;
+    private readonly IDialogService         dialogService;
+    private readonly IExternalLaunchService externalLaunchService;
+    private readonly ISettingsStore         settingsStore;
 
     internal SettingsWindowViewModel
     (
-        IDialogService?         dialogService         = null,
-        IExternalLaunchService? externalLaunchService = null
+        ISettingsStore         settingsStore,
+        IAccountService        accountService,
+        ICredentialService     credentialService,
+        IDialogService         dialogService,
+        IExternalLaunchService externalLaunchService,
+        AppPaths               appPaths
     )
     {
-        _dialogService         = dialogService         ?? new DialogService();
-        _externalLaunchService = externalLaunchService ?? new ExternalLaunchService();
+        this.settingsStore         = settingsStore;
+        this.accountService        = accountService;
+        this.credentialService     = credentialService;
+        this.dialogService         = dialogService;
+        this.externalLaunchService = externalLaunchService;
+        this.appPaths              = appPaths;
 
         InitializeCredTypeOptions();
         ReloadFromSettings();
@@ -243,7 +255,7 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
     [RelayCommand]
     private void AddCompanionApp()
     {
-        var result = _dialogService.ShowCompanionAppSetup();
+        var result = dialogService.ShowCompanionAppSetup();
         if (result == null || string.IsNullOrWhiteSpace(result.FilePath))
             return;
 
@@ -264,7 +276,7 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
             return;
 
         var index  = CompanionAppEntries.IndexOf(SelectedCompanionAppEntry);
-        var result = _dialogService.ShowCompanionAppSetup(companionApp);
+        var result = dialogService.ShowCompanionAppSetup(companionApp);
         if (result == null || index < 0)
             return;
 
@@ -291,7 +303,7 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
 
     [RelayCommand]
     private void OpenGitHub() =>
-        _externalLaunchService.OpenUrl(Links.REPO_URL);
+        externalLaunchService.OpenURL(Links.REPO_URL);
 
     [RelayCommand(CanExecute = nameof(CanOpenGamePathCommand))]
     private void OpenBackupTool()
@@ -299,7 +311,7 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(GamePath))
             return;
 
-        _externalLaunchService.OpenExecutable(Path.Combine(GamePath, "boot", "ffxivconfig64.exe"));
+        externalLaunchService.OpenExecutable(Path.Combine(GamePath, "boot", "ffxivconfig64.exe"));
     }
 
     [RelayCommand(CanExecute = nameof(CanOpenGamePathCommand))]
@@ -307,7 +319,11 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
     {
         var gamePath = !string.IsNullOrWhiteSpace(GamePath) ?
                            new DirectoryInfo(GamePath) :
-                           App.Settings.GamePath;
+                           settingsStore.Settings.Game.GamePath;
+
+        if (gamePath == null)
+            return;
+
         GameHelpers.StartOfficialLauncher(gamePath);
     }
 
@@ -316,53 +332,62 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
 
     [RelayCommand]
     private void OpenAdvancedSettings() =>
-        _dialogService.ShowAdvancedSettings();
+        dialogService.ShowAdvancedSettings();
 
     public void OpenLicense() =>
-        _externalLaunchService.OpenPath(Path.Combine(Paths.ResourcesPath, "LICENSE.txt"));
+        externalLaunchService.OpenPath(Path.Combine(appPaths.ResourcesPath, "LICENSE.txt"));
 
     public void OpenChangelog()
     {
         var version = AppUtil.GetAssemblyVersion();
         if (!string.IsNullOrWhiteSpace(version))
-            _dialogService.ShowChangelog(version);
+            dialogService.ShowChangelog(version);
     }
 
     public void OpenSharedDeviceProfile() =>
-        _dialogService.ShowSharedDeviceProfileSettings(App.AccountManager);
+        dialogService.ShowSharedDeviceProfileSettings();
+
+    public void OpenFirstTimeSetup()
+    {
+        if (!dialogService.ShowFirstTimeSetup(out _))
+            return;
+
+        ReloadFromSettings();
+    }
 
     public void ReloadFromSettings()
     {
-        var patchPath = Paths.ResolvePatchPath(App.Settings.PatchPath, Paths.RoamingPath);
+        var settings  = settingsStore.Settings;
+        var patchPath = AppPaths.ResolvePatchPath(settings.Game.PatchPath, appPaths.RoamingPath);
 
-        GamePath   = App.Settings.GamePath?.FullName ?? string.Empty;
+        GamePath   = settings.Game.GamePath?.FullName ?? string.Empty;
         PatchPath  = patchPath.FullName;
-        WeGamePath = App.Settings.WeGamePath?.FullName ?? string.Empty;
-        InternationalGamePath = App.Settings.InternationalGamePath?.FullName ?? string.Empty;
+        WeGamePath = settings.Game.WeGamePath?.FullName ?? string.Empty;
+        InternationalGamePath = settings.Game.InternationalGamePath?.FullName ?? string.Empty;
 
-        AskBeforePatching                           = App.Settings.AskBeforePatchInstall;
-        ExitLauncherAfterGameExit                   = App.Settings.ExitLauncherWhenGameExit;
-        KeepPatches                                 = App.Settings.KeepPatches;
-        AutoLoginToLastAccount                      = App.Settings.AutoLoginToLastAccount;
-        RequireDeviceProfileSetupForNewAccountLogin = App.Settings.RequireDeviceProfileSetupForNewLogin;
-        RequireDeviceProfileSetupForQRCodeLogin     = App.Settings.RequireDeviceProfileSetupForQRCodeLogin;
-        DalamudInjectionDelayMs                     = App.Settings.DalamudInjectionDelayMS;
-        ManualInjectDelayMs                         = App.Settings.ManualInjectDelayMs;
-        EnableHooks                                 = App.Settings.DalamudEnabled;
-        MinionInstallPath                           = App.Settings.MinionInstallPath ?? string.Empty;
-        MinionId                                    = App.Settings.MinionId          ?? string.Empty;
-        MinionPassword                              = App.Settings.MinionPassword    ?? string.Empty;
-        MinionAttachDelayMs                         = App.Settings.MinionAttachDelayMS;
+        AskBeforePatching                           = settings.Patch.AskBeforePatchInstall;
+        ExitLauncherAfterGameExit                   = settings.Game.ExitLauncherWhenGameExit;
+        KeepPatches                                 = settings.Patch.KeepPatches;
+        AutoLoginToLastAccount                      = settings.Login.AutoLoginToLastAccount;
+        RequireDeviceProfileSetupForNewAccountLogin = settings.Login.RequireDeviceProfileSetupForNewLogin;
+        RequireDeviceProfileSetupForQRCodeLogin     = settings.Login.RequireDeviceProfileSetupForQRCodeLogin;
+        DalamudInjectionDelayMs                     = settings.Dalamud.InjectionDelayMS;
+        ManualInjectDelayMs                         = settings.Dalamud.ManualInjectDelayMs;
+        EnableHooks                                 = settings.Dalamud.Enabled;
+        MinionInstallPath                           = settings.Minion.InstallPath ?? string.Empty;
+        MinionId                                    = settings.Minion.Id          ?? string.Empty;
+        MinionPassword                              = settings.Minion.Password    ?? string.Empty;
+        MinionAttachDelayMs                         = settings.Minion.AttachDelayMS;
         MinionDetectResult                          = string.Empty;
         MinionCardSourceText                        = MinionCardSource.Load().SourceText;
-        LaunchArgs                                  = App.Settings.AdditionalLaunchArgs ?? string.Empty;
-        DpiAwarenessIndex                           = (int)App.Settings.DPIAwareness;
+        LaunchArgs                                  = settings.Game.AdditionalLaunchArgs ?? string.Empty;
+        DpiAwarenessIndex                           = (int)settings.Game.DPIAwareness;
         VersionLabelText                            = $"XIVLauncher - v{AppUtil.GetAssemblyVersion()}";
         CommitLabelText                             = $"{AppUtil.GetGitHash()}";
-        SpeedLimitMb                                = (decimal)App.Settings.SpeedLimitBytes / BYTES_TO_MB;
-        SelectedCredType                            = App.AccountManager.CurrentCredType;
+        SpeedLimitMb                                = (decimal)settings.Patch.SpeedLimitBytes / BYTES_TO_MB;
+        SelectedCredType                            = credentialService.CurrentCredType;
 
-        ReplaceCompanionAppEntries(App.Settings.CompanionAppList ?? []);
+        ReplaceCompanionAppEntries(settings.CompanionApp.CompanionAppList ?? []);
         RefreshGamePathWarning(GamePath);
         _ = RefreshCredTypeOptionsAsync();
     }
@@ -372,7 +397,7 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
         if (string.Equals(GamePath,   PatchPath, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(WeGamePath, PatchPath, StringComparison.OrdinalIgnoreCase))
         {
-            _dialogService.ShowMessage
+            dialogService.ShowMessage
             (
                 "游戏目录和补丁目录不能相同，请重新选择。",
                 "XIVLauncher 错误",
@@ -386,7 +411,7 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
             (!WeGamePathValidator.IsValidGameRoot(WeGamePath) ||
              !WeGamePathValidator.IsValidSdologinDir(WeGamePathValidator.DeriveSdologinDir(WeGamePath))))
         {
-            _dialogService.ShowMessage
+            dialogService.ShowMessage
             (
                 "未找到 WeGame 游戏标记或 sdologin.exe, 请重新选择游戏根目录。",
                 "XIVLauncher 错误",
@@ -406,12 +431,12 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
                     ? "国际服游戏目录不能与国服游戏目录相同，请重新选择。"
                     : string.Equals(internationalGamePath, PatchPath, StringComparison.OrdinalIgnoreCase)
                         ? "国际服游戏目录和补丁目录不能相同，请重新选择。"
-                        : Common.Game.International.InternationalGamePath.Describe
-                            (Common.Game.International.InternationalGamePath.Check(internationalGamePath));
+                        : XIVLauncher.Game.International.InternationalGamePath.Describe
+                            (XIVLauncher.Game.International.InternationalGamePath.Check(internationalGamePath));
 
             if (internationalError != null)
             {
-                _dialogService.ShowMessage
+                dialogService.ShowMessage
                 (
                     internationalError,
                     "XIVLauncher 错误",
@@ -433,13 +458,13 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
         var speedLimitBytes     = (long)((SpeedLimitMb ?? 0) * BYTES_TO_MB);
 
         var requestedCredType   = SelectedCredType;
-        var credTypeApplyResult = await App.AccountManager.ChangeCredTypeAsync(requestedCredType);
+        var credTypeApplyResult = await accountService.ChangeCredTypeAsync(requestedCredType);
 
         if (!credTypeApplyResult.Succeeded)
         {
-            SelectedCredType = App.AccountManager.CurrentCredType;
+            SelectedCredType = credentialService.CurrentCredType;
             await RefreshCredTypeOptionsAsync();
-            _dialogService.ShowMessage
+            dialogService.ShowMessage
             (
                 credTypeApplyResult.UserMessage ?? $"切换到 {requestedCredType.GetDisplayName()} 失败，请稍后重试。",
                 "XIVLauncherCN (Soil)",
@@ -451,41 +476,41 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
             return false;
         }
 
-        App.Settings.Update
+        settingsStore.Update
         (settings =>
             {
-                settings.GamePath                                = gamePath;
-                settings.PatchPath                               = patchPath;
-                settings.CompanionAppList                        = companionAppEntries;
-                settings.AskBeforePatchInstall                   = AskBeforePatching;
-                settings.ExitLauncherWhenGameExit                = ExitLauncherAfterGameExit;
-                settings.KeepPatches                             = KeepPatches;
-                settings.AutoLoginToLastAccount                  = AutoLoginToLastAccount;
-                settings.RequireDeviceProfileSetupForNewLogin    = RequireDeviceProfileSetupForNewAccountLogin;
-                settings.RequireDeviceProfileSetupForQRCodeLogin = RequireDeviceProfileSetupForQRCodeLogin;
-                settings.DalamudEnabled                          = EnableHooks;
-                settings.DalamudInjectionDelayMS                 = DalamudInjectionDelayMs ?? 0;
-                settings.ManualInjectDelayMs                     = ManualInjectDelayMs     ?? 0;
-                settings.DalamudLoadMethod                       = DalamudLoadMethod.EntryPoint;
-                settings.AdditionalLaunchArgs                    = LaunchArgs;
-                settings.DPIAwareness                            = dpiAwareness;
-                settings.SpeedLimitBytes                         = speedLimitBytes;
-                settings.WeGamePath = string.IsNullOrWhiteSpace(WeGamePath) ?
-                                          null :
-                                          new DirectoryInfo(WeGamePath);
-                settings.InternationalGamePath = internationalGamePath.Length == 0 ?
-                                                     null :
-                                                     new DirectoryInfo(internationalGamePath);
-                settings.CredType = credTypeApplyResult.AppliedCredType;
+                settings.Game.GamePath                                 = gamePath;
+                settings.Game.PatchPath                                = patchPath;
+                settings.CompanionApp.CompanionAppList                 = companionAppEntries;
+                settings.Patch.AskBeforePatchInstall                   = AskBeforePatching;
+                settings.Game.ExitLauncherWhenGameExit                 = ExitLauncherAfterGameExit;
+                settings.Patch.KeepPatches                             = KeepPatches;
+                settings.Login.AutoLoginToLastAccount                  = AutoLoginToLastAccount;
+                settings.Login.RequireDeviceProfileSetupForNewLogin    = RequireDeviceProfileSetupForNewAccountLogin;
+                settings.Login.RequireDeviceProfileSetupForQRCodeLogin = RequireDeviceProfileSetupForQRCodeLogin;
+                settings.Dalamud.Enabled                               = EnableHooks;
+                settings.Dalamud.InjectionDelayMS                      = DalamudInjectionDelayMs ?? 0;
+                settings.Dalamud.ManualInjectDelayMs                   = ManualInjectDelayMs     ?? 0;
+                settings.Dalamud.LoadMethod                            = DalamudLoadMethod.EntryPoint;
+                settings.Game.AdditionalLaunchArgs                     = LaunchArgs;
+                settings.Game.DPIAwareness                             = dpiAwareness;
+                settings.Patch.SpeedLimitBytes                         = speedLimitBytes;
+                settings.Game.WeGamePath = string.IsNullOrWhiteSpace(WeGamePath) ?
+                                               null :
+                                               new DirectoryInfo(WeGamePath);
+                settings.Game.InternationalGamePath = internationalGamePath.Length == 0 ?
+                                                          null :
+                                                          new DirectoryInfo(internationalGamePath);
+                settings.Account.CredType = credTypeApplyResult.AppliedCredType;
 
                 var minionInstallPath = MinionInstallPath.Trim();
                 var minionId          = MinionId.Trim();
 
-                settings.MinionInstallPath = string.IsNullOrEmpty(minionInstallPath) ? null : minionInstallPath;
-                settings.MinionId          = string.IsNullOrEmpty(minionId) ? null : minionId;
+                settings.Minion.InstallPath = string.IsNullOrEmpty(minionInstallPath) ? null : minionInstallPath;
+                settings.Minion.Id          = string.IsNullOrEmpty(minionId) ? null : minionId;
                 // 不做 Trim —— 密码可能就是以空白开头或结尾
-                settings.MinionPassword     = string.IsNullOrEmpty(MinionPassword) ? null : MinionPassword;
-                settings.MinionAttachDelayMS = Math.Clamp(MinionAttachDelayMs ?? 0, 0, 120_000);
+                settings.Minion.Password      = string.IsNullOrEmpty(MinionPassword) ? null : MinionPassword;
+                settings.Minion.AttachDelayMS = Math.Clamp(MinionAttachDelayMs ?? 0, 0, 120_000);
             }
         );
 
@@ -504,17 +529,18 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
 
         try
         {
-            isWindowsHelloSupported = await App.AccountManager.IsCredTypeSupportedAsync(CredType.WindowsHello);
+            isWindowsHelloSupported = await credentialService.IsCredTypeSupportedAsync(CredType.WindowsHello);
         }
         catch
         {
+            // ignored
             isWindowsHelloSupported = true;
         }
 
         ReplaceCredTypeOptions(BuildCredTypeOptions(isWindowsHelloSupported));
 
         if (!CredTypeOptions.Any(option => option.Value == SelectedCredType && option.IsEnabled))
-            SelectedCredType = App.AccountManager.CurrentCredType;
+            SelectedCredType = credentialService.CurrentCredType;
     }
 
     private void ReplaceCredTypeOptions

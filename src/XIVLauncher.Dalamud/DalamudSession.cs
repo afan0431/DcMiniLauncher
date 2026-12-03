@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using Serilog;
-using XIVLauncher.Common.Game;
+using XIVLauncher.Game;
 
 namespace XIVLauncher.Dalamud;
 
@@ -23,14 +23,14 @@ public class DalamudSession
 {
     private readonly DalamudSessionFlavor flavor = flavor ?? DalamudSessionFlavor.Default;
 
-    public DalamudInstallState EnsureReady(DirectoryInfo gamePathDir)
+    public async Task<DalamudInstallState> EnsureReadyAsync(DirectoryInfo gamePathDir)
     {
-        Log.Information("[HOOKS] DalamudSession::EnsureReady(gp:{0})", gamePathDir.FullName);
+        Log.Information("[HOOKS] DalamudSession::EnsureReady(gp:{GamePath})", gamePathDir.FullName);
 
         if (updater.State != DalamudUpdater.DownloadState.Done)
             updater.ShowLoading();
 
-        updater.WaitForCompletion();
+        await updater.WaitForCompletionAsync().ConfigureAwait(false);
 
         if (updater.State == DalamudUpdater.DownloadState.NoIntegrity)
         {
@@ -102,7 +102,7 @@ public class DalamudSession
 
     public void InjectGame(int gamePid, bool safeMode = false)
     {
-        Log.Information("[HOOKS] DalamudSession::InjectGame(gp:{0})", gamePath.FullName);
+        Log.Information("[HOOKS] DalamudSession::InjectGame(gp:{GamePath})", gamePath.FullName);
 
         var startInfo = CreateStartInfo();
 
@@ -116,14 +116,14 @@ public class DalamudSession
         DalamudInjector.Inject(updater.Runner!, gamePid, environment, startInfo, safeMode, noThirdPlugin, true);
     }
 
-    public Process LaunchGame(FileInfo gameExe, string gameArgs, IDictionary<string, string> environment)
+    public Process LaunchGame(FileInfo gameEXE, string gameArgs, IDictionary<string, string> environment)
     {
-        Log.Information("[Dalamud Session] 开始运行, 游戏路径: {0}", gamePath.FullName);
+        Log.Information("[Dalamud Session] 开始运行, 游戏路径: {GamePath}", gamePath.FullName);
 
         var startInfo = CreateStartInfo();
 
         if (loadMethod != DalamudLoadMethod.ACLonly)
-            Log.Information("[HOOKS] DelayInitializeMs: {0}", startInfo.DelayInitializeMs);
+            Log.Information("[HOOKS] DelayInitializeMs: {DelayInitializeMs}", startInfo.DelayInitializeMs);
 
         switch (loadMethod)
         {
@@ -137,7 +137,7 @@ public class DalamudSession
         }
 
         // 解除多开限制与注入器开游戏同锁串行: 几个号同时上号时, 别的启动器会去读本机正被注入器挂起改写的游戏进程, 启动器崩溃、注入失败 (2026-11-16 PC2)
-        var process = GameInstanceLimit.Launch(() => injector.Run(updater.Runner!, fakeLogin, noPlugin, noThirdPlugin, gameExe, gameArgs, environment, loadMethod, startInfo));
+        var process = GameInstanceLimit.Launch(() => injector.Run(updater.Runner!, fakeLogin, noPlugin, noThirdPlugin, gameEXE, gameArgs, environment, loadMethod, startInfo));
 
         updater.HideLoading();
 

@@ -2,8 +2,8 @@ using System.IO;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Text.Json;
-using XIVLauncher.Common.Game.Exceptions;
-using XIVLauncher.Common.Game.International;
+using XIVLauncher.Game.Exceptions;
+using XIVLauncher.Game.International;
 
 namespace XIVLauncher.CatHost;
 

@@ -1,9 +1,9 @@
 using System.Diagnostics;
 using System.IO;
 using Serilog;
-using XIVLauncher.Common;
-using XIVLauncher.Common.Game;
-using XIVLauncher.Common.Game.International;
+using XIVLauncher.Core;
+using XIVLauncher.Game;
+using XIVLauncher.Game.International;
 using XIVLauncher.Minion;
 
 namespace XIVLauncher.CatHost;

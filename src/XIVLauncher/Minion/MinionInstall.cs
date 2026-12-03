@@ -23,7 +23,7 @@ public static class MinionInstall
     ///     本机的安装目录: 设置里填了就用设置的; 没填时按盘符顺序找第一个含 <see cref="LAUNCHER_EXE_NAME" /> 的 <c>X:\MINI</c>;
     ///     都没有时为 <see cref="DEFAULT_INSTALL_PATH" />
     /// </summary>
-    public static string InstallPath => Resolve(App.Settings?.MinionInstallPath, FixedDriveRoots());
+    public static string InstallPath => Resolve(AppRuntime.Settings?.Minion.InstallPath, FixedDriveRoots());
 
     /// <summary>
     ///     按 <see cref="InstallPath" /> 的规则定安装目录

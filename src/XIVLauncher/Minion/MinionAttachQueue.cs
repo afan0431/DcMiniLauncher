@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using Serilog;
-using XIVLauncher.Common.Util;
+using XIVLauncher.Core.Utilities;
 
 namespace XIVLauncher.Minion;
 

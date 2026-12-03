@@ -3,21 +3,18 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
-using XIVLauncher.Account;
-using XIVLauncher.Account.DeviceProfiles;
+using XIVLauncher.Accounts;
+using XIVLauncher.Accounts.DeviceProfiles;
 
 namespace XIVLauncher.Windows.ViewModel;
 
-internal sealed partial class AccountDeviceProfileWindowViewModel
-(
-    AccountManager accountManager
-) : ObservableObject
+internal sealed partial class AccountDeviceProfileWindowViewModel : ObservableObject
 {
-    private static readonly Regex DeviceIdPattern = new
-    (
-        "^[0-9A-F]{32}:[0-9A-F]{32}:[0-9A-F]{32}$",
-        RegexOptions.Compiled
-    );
+    [GeneratedRegex("^[0-9A-F]{32}:[0-9A-F]{32}:[0-9A-F]{32}$")]
+    private static partial Regex DeviceIDPattern();
+
+    private readonly IAccountService       accountService;
+    private readonly IDeviceProfileService deviceProfileService;
 
     private XIVAccount?            account;
     private DeviceProfilePreset?   savedIndependentPreset;
@@ -25,7 +22,24 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
     private bool                   isApplyingPresetSelection;
     private bool                   isApplyingSnapshot;
     private bool                   snapshotTouched;
-    private bool                   persistChangesToAccountManager;
+    private bool                   persistChanges;
+
+    public AccountDeviceProfileWindowViewModel
+    (
+        IAccountService       accountService,
+        IDeviceProfileService deviceProfileService,
+        XIVAccount?           targetAccount,
+        bool                  persistChanges = true
+    )
+    {
+        this.accountService       = accountService;
+        this.deviceProfileService = deviceProfileService;
+
+        if (targetAccount == null)
+            LoadShared();
+        else
+            Load(targetAccount, persistChanges);
+    }
 
     public ObservableCollection<DeviceProfilePreset> Presets { get; } = [];
 
@@ -74,7 +88,7 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
 
     public bool CanSelectPreset => IsSharedMode || DynamicEnabled;
 
-    public long GeneratedUtcTicks { get; private set; }
+    public long GeneratedUTCTicks { get; private set; }
 
     [ObservableProperty]
     public partial string AccountDisplayName { get; private set; } = string.Empty;
@@ -82,7 +96,7 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
     [ObservableProperty]
     public partial string PresetRemark { get; set; } = string.Empty;
 
-    public string SelectedPresetId
+    public string SelectedPresetID
     {
         get;
         set
@@ -111,21 +125,13 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
     public int RotationDays
     {
         get;
-        set
-        {
-            var normalizedValue = AccountManager.NormalizeDeviceProfileRotationDays(value);
-            if (!SetProperty(ref field, normalizedValue))
-                return;
-        }
-    } = AccountManager.DEFAULT_DEVICE_PROFILE_ROTATION_DAYS;
+        set => SetProperty(ref field, AccountService.NormalizeDeviceProfileRotationDays(value));
+    } = AccountService.DEFAULT_DEVICE_PROFILE_ROTATION_DAYS;
 
     [ObservableProperty]
-    public partial string DeviceId { get; set; } = string.Empty;
+    public partial string DeviceID { get; set; } = string.Empty;
 
-    partial void OnDeviceIdChanged
-    (
-        string value
-    ) =>
+    partial void OnDeviceIDChanged(string value) =>
         OnSnapshotFieldsChanged();
 
     [ObservableProperty]
@@ -133,91 +139,55 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
     [NotifyPropertyChangedFor(nameof(CasCid))]
     public partial string MacAddress { get; set; } = string.Empty;
 
-    partial void OnMacAddressChanged
-    (
-        string value
-    ) =>
+    partial void OnMacAddressChanged(string value) =>
         OnSnapshotFieldsChanged();
 
     [ObservableProperty]
     public partial string HostName { get; set; } = string.Empty;
 
-    partial void OnHostNameChanged
-    (
-        string value
-    ) =>
+    partial void OnHostNameChanged(string value) =>
         OnSnapshotFieldsChanged();
 
     public void Load
     (
-        XIVAccount targetAccount
+        XIVAccount targetAccount,
+        bool       persistChanges
     )
     {
-        account                        = accountManager.Accounts.First(existing => existing.ID == targetAccount.ID);
-        persistChangesToAccountManager = true;
+        account = persistChanges ?
+                      accountService.Accounts.First(existing => existing.ID == targetAccount.ID) :
+                      targetAccount;
+        this.persistChanges = persistChanges;
 
         ApplyMode(false);
         LoadPresets();
 
         var sharedPreset = GetRequiredSharedPreset();
-        savedIndependentPreset = accountManager.FindDeviceProfilePreset(account.DeviceProfilePresetId);
+        savedIndependentPreset = deviceProfileService.FindPreset(account.DeviceProfilePresetID);
 
         var currentPreset = account.DeviceProfileDynamicEnabled ?
                                 savedIndependentPreset ?? sharedPreset :
                                 sharedPreset;
 
-        GeneratedUtcTicks = account.DeviceProfileDynamicEnabled ?
-                                account.DeviceProfileLastGeneratedUtcTicks > 0 ?
-                                    account.DeviceProfileLastGeneratedUtcTicks :
-                                    currentPreset.GeneratedUtcTicks :
-                                sharedPreset.GeneratedUtcTicks;
+        GeneratedUTCTicks = account.DeviceProfileDynamicEnabled ?
+                                account.DeviceProfileLastGeneratedUTCTicks > 0 ?
+                                    account.DeviceProfileLastGeneratedUTCTicks :
+                                    currentPreset.GeneratedUTCTicks :
+                                sharedPreset.GeneratedUTCTicks;
         snapshotTouched = false;
 
         AccountDisplayName     = account.DisplayName;
         DynamicEnabled         = account.DeviceProfileDynamicEnabled;
         PeriodicRefreshEnabled = account.IsDeviceProfileRotation;
-        RotationDays           = AccountManager.NormalizeDeviceProfileRotationDays(account.DeviceProfileRotationDays);
-
-        ApplyPreset(currentPreset);
-    }
-
-    public void LoadTemporary
-    (
-        XIVAccount targetAccount
-    )
-    {
-        account                        = targetAccount;
-        persistChangesToAccountManager = false;
-
-        ApplyMode(false);
-        LoadPresets();
-
-        var sharedPreset = GetRequiredSharedPreset();
-        savedIndependentPreset = accountManager.FindDeviceProfilePreset(account.DeviceProfilePresetId);
-
-        var currentPreset = account.DeviceProfileDynamicEnabled ?
-                                savedIndependentPreset ?? sharedPreset :
-                                sharedPreset;
-
-        GeneratedUtcTicks = account.DeviceProfileDynamicEnabled ?
-                                account.DeviceProfileLastGeneratedUtcTicks > 0 ?
-                                    account.DeviceProfileLastGeneratedUtcTicks :
-                                    currentPreset.GeneratedUtcTicks :
-                                sharedPreset.GeneratedUtcTicks;
-        snapshotTouched = false;
-
-        AccountDisplayName     = account.DisplayName;
-        DynamicEnabled         = account.DeviceProfileDynamicEnabled;
-        PeriodicRefreshEnabled = account.IsDeviceProfileRotation;
-        RotationDays           = AccountManager.NormalizeDeviceProfileRotationDays(account.DeviceProfileRotationDays);
+        RotationDays           = AccountService.NormalizeDeviceProfileRotationDays(account.DeviceProfileRotationDays);
 
         ApplyPreset(currentPreset);
     }
 
     public void LoadShared()
     {
-        account                        = null;
-        persistChangesToAccountManager = true;
+        account        = null;
+        persistChanges = true;
 
         ApplyMode(true);
         LoadPresets();
@@ -225,12 +195,12 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
         var sharedPreset = GetRequiredSharedPreset();
 
         savedIndependentPreset = null;
-        GeneratedUtcTicks      = sharedPreset.GeneratedUtcTicks;
+        GeneratedUTCTicks      = sharedPreset.GeneratedUTCTicks;
         snapshotTouched        = false;
         AccountDisplayName     = "共享设备信息";
         DynamicEnabled         = false;
         PeriodicRefreshEnabled = false;
-        RotationDays           = AccountManager.DEFAULT_DEVICE_PROFILE_ROTATION_DAYS;
+        RotationDays           = AccountService.DEFAULT_DEVICE_PROFILE_ROTATION_DAYS;
 
         ApplyPreset(sharedPreset);
     }
@@ -239,14 +209,14 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
     {
         var snapshot = CreateValidatedSnapshot();
         if (!snapshotTouched && HasSnapshotChanged(snapshot))
-            GeneratedUtcTicks = DateTimeOffset.UtcNow.UtcTicks;
+            GeneratedUTCTicks = DateTimeOffset.UtcNow.UtcTicks;
 
         if (IsSharedMode)
         {
-            var sharedPreset = accountManager.SaveSharedDeviceProfileSelection(snapshot, GeneratedUtcTicks, PresetRemark);
+            var sharedPreset = deviceProfileService.SaveSharedSelection(snapshot, GeneratedUTCTicks, PresetRemark);
             LoadPresets();
             ApplyPreset(sharedPreset);
-            GeneratedUtcTicks = sharedPreset.GeneratedUtcTicks;
+            GeneratedUTCTicks = sharedPreset.GeneratedUTCTicks;
             snapshotTouched   = false;
             return;
         }
@@ -254,9 +224,9 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
         var targetAccount            = account ?? throw new InvalidOperationException("当前未加载账号设备信息。");
         var shouldRestoreSavedPreset = DynamicEnabled && !targetAccount.DeviceProfileDynamicEnabled && !snapshotTouched && savedIndependentPreset != null;
 
-        if (persistChangesToAccountManager)
+        if (persistChanges)
         {
-            accountManager.UpdateDeviceProfileSettings
+            deviceProfileService.UpdateSettings
             (
                 targetAccount,
                 DynamicEnabled,
@@ -275,9 +245,9 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
         {
             if (snapshotTouched)
             {
-                var preservedPreset = persistChangesToAccountManager ?
-                                          accountManager.SaveDeviceProfileSelection(targetAccount, snapshot, GeneratedUtcTicks, PresetRemark) :
-                                          accountManager.ApplyDeviceProfileSelection(targetAccount, snapshot, GeneratedUtcTicks, PresetRemark);
+                var preservedPreset = persistChanges ?
+                                          deviceProfileService.SaveSelection(targetAccount, snapshot, GeneratedUTCTicks, PresetRemark) :
+                                          deviceProfileService.ApplySelection(targetAccount, snapshot, GeneratedUTCTicks, PresetRemark);
                 savedIndependentPreset = preservedPreset;
             }
 
@@ -290,15 +260,15 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
                                  (
                                      targetAccount,
                                      savedIndependentPreset!.ToSnapshot(),
-                                     targetAccount.DeviceProfileLastGeneratedUtcTicks > 0 ?
-                                         targetAccount.DeviceProfileLastGeneratedUtcTicks :
-                                         savedIndependentPreset.GeneratedUtcTicks,
+                                     targetAccount.DeviceProfileLastGeneratedUTCTicks > 0 ?
+                                         targetAccount.DeviceProfileLastGeneratedUTCTicks :
+                                         savedIndependentPreset.GeneratedUTCTicks,
                                      PresetRemark
                                  ) :
-                                 SaveAccountDeviceProfileSelection(targetAccount, snapshot, GeneratedUtcTicks, PresetRemark);
+                                 SaveAccountDeviceProfileSelection(targetAccount, snapshot, GeneratedUTCTicks, PresetRemark);
 
         savedIndependentPreset = assignedPreset;
-        GeneratedUtcTicks      = targetAccount.DeviceProfileLastGeneratedUtcTicks;
+        GeneratedUTCTicks      = targetAccount.DeviceProfileLastGeneratedUTCTicks;
         snapshotTouched        = false;
 
         LoadPresets();
@@ -308,29 +278,29 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
     public void CreatePreset()
     {
         var snapshot = CreateValidatedSnapshot();
-        var created  = accountManager.CreateDeviceProfilePreset(snapshot, GeneratedUtcTicks, PresetRemark);
+        var created  = deviceProfileService.CreatePreset(snapshot, GeneratedUTCTicks, PresetRemark);
 
         LoadPresets();
         ApplyPreset(created);
 
-        if (IsSharedMode) accountManager.SaveSharedDeviceProfileSelection(created);
-        else if (account != null) savedIndependentPreset = accountManager.SaveDeviceProfileSelection(account, created);
+        if (IsSharedMode) deviceProfileService.SaveSharedSelection(created);
+        else if (account != null) savedIndependentPreset = deviceProfileService.SaveSelection(account, created);
 
         snapshotTouched = false;
     }
 
     public void DeletePreset()
     {
-        if (string.IsNullOrWhiteSpace(SelectedPresetId))
+        if (string.IsNullOrWhiteSpace(SelectedPresetID))
             throw new InvalidOperationException("请先选择要删除的预设。");
 
-        var deletedPresetId = SelectedPresetId;
-        var replacement     = accountManager.DeleteDeviceProfilePreset(deletedPresetId);
+        var deletedPresetID = SelectedPresetID;
+        var replacement     = deviceProfileService.DeletePreset(deletedPresetID, accountService.Accounts);
 
         LoadPresets();
 
-        if (IsSharedMode) accountManager.SaveSharedDeviceProfileSelection(replacement);
-        else if (account != null) savedIndependentPreset = accountManager.SaveDeviceProfileSelection(account, replacement);
+        if (IsSharedMode) deviceProfileService.SaveSharedSelection(replacement);
+        else if (account != null) savedIndependentPreset = deviceProfileService.SaveSelection(account, replacement);
 
         ApplyPreset(replacement);
         snapshotTouched = false;
@@ -341,15 +311,15 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
         bool   dynamicEnabled,
         bool   periodicRefreshEnabled,
         int    rotationDays,
-        string deviceId,
+        string deviceID,
         string macAddress,
         string hostName,
-        long   generatedUtcTicks,
+        long   generatedUTCTicks,
         string presetRemark
     )
     {
-        if (!TryNormalizeDeviceId(deviceId, out var normalizedDeviceId, out var deviceIdError))
-            throw new InvalidOperationException(deviceIdError);
+        if (!TryNormalizeDeviceID(deviceID, out var normalizedDeviceID, out var deviceIDError))
+            throw new InvalidOperationException(deviceIDError);
 
         if (!TryNormalizeMacAddress(macAddress, out var normalizedMacAddress, out var macAddressError))
             throw new InvalidOperationException(macAddressError);
@@ -361,21 +331,21 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
         {
             DynamicEnabled         = dynamicEnabled;
             PeriodicRefreshEnabled = periodicRefreshEnabled;
-            RotationDays           = AccountManager.NormalizeDeviceProfileRotationDays(rotationDays);
+            RotationDays           = AccountService.NormalizeDeviceProfileRotationDays(rotationDays);
         }
 
         ApplySnapshot
         (
             new DeviceProfileSnapshot
             {
-                DeviceId   = normalizedDeviceId,
+                DeviceID   = normalizedDeviceID,
                 MacAddress = normalizedMacAddress,
                 HostName   = normalizedHostName
             }
         );
 
-        GeneratedUtcTicks = generatedUtcTicks > 0 ?
-                                generatedUtcTicks :
+        GeneratedUTCTicks = generatedUTCTicks > 0 ?
+                                generatedUTCTicks :
                                 DateTimeOffset.UtcNow.UtcTicks;
         PresetRemark    = presetRemark;
         snapshotTouched = true;
@@ -393,27 +363,27 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
         TouchGeneratedTime();
     }
 
-    public void RefreshDeviceId()
+    public void RefreshDeviceID()
     {
-        RebuildDeviceIdFromCurrentFields();
+        RebuildDeviceIDFromCurrentFields();
         TouchGeneratedTime();
     }
 
     public void RefreshMacAddress()
     {
         MacAddress = FakeMachineInfo.CreateMacAddress();
-        RebuildDeviceIdFromCurrentFields();
+        RebuildDeviceIDFromCurrentFields();
         TouchGeneratedTime();
     }
 
     public void RefreshHostName()
     {
         HostName = FakeMachineInfo.CreateHostName();
-        RebuildDeviceIdFromCurrentFields();
+        RebuildDeviceIDFromCurrentFields();
         TouchGeneratedTime();
     }
 
-    private static bool TryNormalizeDeviceId
+    private static bool TryNormalizeDeviceID
     (
         string     input,
         out string normalizedValue,
@@ -422,7 +392,7 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
     {
         normalizedValue = input.Trim().ToUpperInvariant();
 
-        if (!DeviceIdPattern.IsMatch(normalizedValue))
+        if (!DeviceIDPattern().IsMatch(normalizedValue))
         {
             errorMessage = "设备 ID 必须是 “32 位十六进制:32 位十六进制:32 位十六进制” 的格式。";
             return false;
@@ -527,18 +497,18 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
     {
         Presets.Clear();
 
-        foreach (var preset in accountManager.GetDeviceProfilePresets())
+        foreach (var preset in deviceProfileService.GetPresets())
             Presets.Add(preset);
     }
 
     private DeviceProfilePreset GetRequiredSharedPreset() =>
-        accountManager.GetSharedDeviceProfilePreset();
+        deviceProfileService.GetSharedPreset();
 
     private DeviceProfilePreset? GetPreset
     (
-        string presetId
+        string presetID
     ) =>
-        Presets.FirstOrDefault(preset => string.Equals(preset.Id, presetId, StringComparison.Ordinal)) ?? accountManager.FindDeviceProfilePreset(presetId);
+        Presets.FirstOrDefault(preset => string.Equals(preset.ID, presetID, StringComparison.Ordinal)) ?? deviceProfileService.FindPreset(presetID);
 
     private void ApplyPreset
     (
@@ -547,16 +517,16 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
     {
         selectedPresetSnapshot = preset.ToSnapshot();
         PresetRemark           = preset.Remark;
-        SetSelectedPresetId(preset.Id);
+        SetSelectedPresetID(preset.ID);
         ApplySnapshot(selectedPresetSnapshot);
     }
 
     private void ApplySelectedPreset
     (
-        string presetId
+        string presetID
     )
     {
-        var preset = GetPreset(presetId);
+        var preset = GetPreset(presetID);
 
         if (preset == null)
         {
@@ -565,19 +535,19 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
         }
 
         selectedPresetSnapshot = preset.ToSnapshot();
-        GeneratedUtcTicks      = preset.GeneratedUtcTicks;
+        GeneratedUTCTicks      = preset.GeneratedUTCTicks;
         PresetRemark           = preset.Remark;
         snapshotTouched        = false;
         ApplySnapshot(selectedPresetSnapshot);
     }
 
-    private void SetSelectedPresetId
+    private void SetSelectedPresetID
     (
-        string presetId
+        string presetID
     )
     {
         isApplyingPresetSelection = true;
-        SelectedPresetId          = presetId;
+        SelectedPresetID          = presetID;
         isApplyingPresetSelection = false;
     }
 
@@ -590,7 +560,7 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
 
         try
         {
-            DeviceId   = snapshot.DeviceId;
+            DeviceID   = snapshot.DeviceID;
             MacAddress = snapshot.MacAddress;
             HostName   = snapshot.HostName;
         }
@@ -616,13 +586,13 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
         {
             selectedPresetSnapshot = null;
             if (!isApplyingPresetSelection)
-                SetSelectedPresetId(string.Empty);
+                SetSelectedPresetID(string.Empty);
             return;
         }
 
-        if (!string.IsNullOrWhiteSpace(SelectedPresetId))
+        if (!string.IsNullOrWhiteSpace(SelectedPresetID))
         {
-            var selectedPreset = GetPreset(SelectedPresetId);
+            var selectedPreset = GetPreset(SelectedPresetID);
 
             if (selectedPreset != null && selectedPreset.Matches(snapshot))
             {
@@ -637,12 +607,12 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
         {
             selectedPresetSnapshot = null;
             if (!isApplyingPresetSelection)
-                SetSelectedPresetId(string.Empty);
+                SetSelectedPresetID(string.Empty);
             return;
         }
 
         selectedPresetSnapshot = matchedPreset.ToSnapshot();
-        SetSelectedPresetId(matchedPreset.Id);
+        SetSelectedPresetID(matchedPreset.ID);
     }
 
     private bool TryCreateCurrentSnapshot
@@ -650,7 +620,7 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
         out DeviceProfileSnapshot snapshot
     )
     {
-        if (!TryNormalizeDeviceId(DeviceId, out var normalizedDeviceId, out _)       ||
+        if (!TryNormalizeDeviceID(DeviceID, out var normalizedDeviceID, out _)       ||
             !TryNormalizeMacAddress(MacAddress, out var normalizedMacAddress, out _) ||
             !TryNormalizeHostName(HostName, out var normalizedHostName, out _))
         {
@@ -660,39 +630,39 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
 
         snapshot = new DeviceProfileSnapshot
         {
-            DeviceId   = normalizedDeviceId,
+            DeviceID   = normalizedDeviceID,
             MacAddress = normalizedMacAddress,
             HostName   = normalizedHostName
         };
         return true;
     }
 
-    private void RebuildDeviceIdFromCurrentFields()
+    private void RebuildDeviceIDFromCurrentFields()
     {
         if (!TryNormalizeMacAddress(MacAddress, out var normalizedMacAddress, out _) || !TryNormalizeHostName(HostName, out var normalizedHostName, out _))
         {
-            DeviceId = FakeMachineInfo.CreateDeviceId();
+            DeviceID = FakeMachineInfo.CreateDeviceID();
             return;
         }
 
-        DeviceId = FakeMachineInfo.CreateDeviceId(normalizedMacAddress, normalizedHostName);
+        DeviceID = FakeMachineInfo.CreateDeviceID(normalizedMacAddress, normalizedHostName);
     }
 
     private DeviceProfilePreset SaveAccountDeviceProfileSelection
     (
         XIVAccount            targetAccount,
         DeviceProfileSnapshot snapshot,
-        long                  generatedUtcTicks,
+        long                  generatedUTCTicks,
         string?               presetRemark
     ) =>
-        persistChangesToAccountManager ?
-            accountManager.SaveDeviceProfileSelection(targetAccount, snapshot, generatedUtcTicks, presetRemark) :
-            accountManager.ApplyDeviceProfileSelection(targetAccount, snapshot, generatedUtcTicks, presetRemark);
+        persistChanges ?
+            deviceProfileService.SaveSelection(targetAccount, snapshot, generatedUTCTicks, presetRemark) :
+            deviceProfileService.ApplySelection(targetAccount, snapshot, generatedUTCTicks, presetRemark);
 
     private DeviceProfileSnapshot CreateValidatedSnapshot()
     {
-        if (!TryNormalizeDeviceId(DeviceId, out var normalizedDeviceId, out var deviceIdError))
-            throw new InvalidOperationException(deviceIdError);
+        if (!TryNormalizeDeviceID(DeviceID, out var normalizedDeviceID, out var deviceIDError))
+            throw new InvalidOperationException(deviceIDError);
 
         if (!TryNormalizeMacAddress(MacAddress, out var normalizedMacAddress, out var macAddressError))
             throw new InvalidOperationException(macAddressError);
@@ -702,7 +672,7 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
 
         return new DeviceProfileSnapshot
         {
-            DeviceId   = normalizedDeviceId,
+            DeviceID   = normalizedDeviceID,
             MacAddress = normalizedMacAddress,
             HostName   = normalizedHostName
         };
@@ -716,7 +686,7 @@ internal sealed partial class AccountDeviceProfileWindowViewModel
 
     private void TouchGeneratedTime()
     {
-        GeneratedUtcTicks = DateTimeOffset.UtcNow.UtcTicks;
+        GeneratedUTCTicks = DateTimeOffset.UtcNow.UtcTicks;
         snapshotTouched   = true;
     }
 }

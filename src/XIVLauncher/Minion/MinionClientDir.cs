@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Serilog;
-using XIVLauncher.Common.Util;
+using XIVLauncher.Core.Utilities;
 
 namespace XIVLauncher.Minion;
 

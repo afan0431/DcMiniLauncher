@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using XIVLauncher.CatHost;
-using XIVLauncher.Common.Game;
+using XIVLauncher.Game;
 using XIVLauncher.Minion;
 using Xunit;
 

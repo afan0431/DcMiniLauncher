@@ -1,27 +1,21 @@
 using System.Diagnostics;
 using System.IO;
-using System.Windows;
 using Serilog;
 using Velopack;
 using Velopack.Sources;
+using XIVLauncher.Application.Update;
 using XIVLauncher.CatHost;
-using XIVLauncher.Common.Constant;
-using XIVLauncher.Common.Http;
-using XIVLauncher.Settings;
-using XIVLauncher.Support;
-using XIVLauncher.Windows;
+using XIVLauncher.Core.Constants;
 
 namespace XIVLauncher.Update;
 
-internal class UpdateOrchestrator
-(
-    LauncherSettingsV3 settings
-)
+/// <summary>
+///     启动器自更新里本仓库自己的部分: 判断现在更新会不会结束正守着游戏的启动器, 以及给 Cat 工作台用的无界面更新
+/// </summary>
+internal static class UpdateOrchestrator
 {
     /// <summary>有游戏在由 Cat 运行时给用户看的提示</summary>
     internal const string CAT_RUNNING_MESSAGE = "有游戏正在由 Cat 运行, 本次先不更新启动器, 稍后再更新";
-
-    private static readonly TimeSpan CatRunningMessageDelay = TimeSpan.FromSeconds(2);
 
     /// <summary>
     ///     有游戏在由 Cat（无界面启动）运行时不应用更新: Velopack 应用更新会结束安装目录下的所有进程, 包括守护游戏的无界面进程
@@ -41,107 +35,13 @@ internal class UpdateOrchestrator
     /// </summary>
     internal static bool WouldKillGameGuard() => IsCatHostRunning() || IsGameGuarded();
 
-    public async Task<bool> Run
-    (
-        bool             downloadPrerelease,
-        LoadingDialog?   loadingDialog,
-        ChangelogWindow? changelogWindow,
-        Action?          beforeShowChangelog = null
-    )
-    {
-        _ = downloadPrerelease;
-        _ = settings; // 只在上游「检查失败是否继续」那段用到, 本 fork 检查失败一律继续
-
-        if (await SkipBecauseCatIsRunningAsync(loadingDialog, "检查").ConfigureAwait(false))
-            return true;
-
-        try
-        {
-            var updateOptions = new UpdateOptions
-            {
-                ExplicitChannel       = "win",
-                AllowVersionDowngrade = false
-            };
-
-            var downloader = new XLHttpClientFileDownloader();
-
-            Log.Information
-            (
-                "使用 XIVLauncher 发行源 {UpdateBaseUrl}",
-                Links.LAUNCHER_DISTRIBUTE_BASE_URL
-            );
-
-            var updateSource = new SimpleWebSource
-            (
-                Links.LAUNCHER_DISTRIBUTE_BASE_URL,
-                downloader
-            );
-
-            var updateManager = new UpdateManager(updateSource, updateOptions);
-            loadingDialog?.SetMessage("正在检查启动器更新...");
-            var newRelease = await updateManager.CheckForUpdatesAsync();
-
-            if (newRelease == null)
-                return true;
-
-            var changelog = newRelease.TargetFullRelease.NotesMarkdown;
-            loadingDialog?.SetMessage("正在下载启动器更新...");
-            loadingDialog?.ReportProgress(0);
-
-            await updateManager.DownloadUpdatesAsync
-            (
-                newRelease,
-                progress =>
-                {
-                    loadingDialog?.SetMessage("正在下载启动器更新...");
-                    loadingDialog?.ReportProgress(progress);
-                }
-            );
-
-            // 下载期间可能有游戏刚由 Cat 起来; 已下载的更新留到下次启动再装
-            if (await SkipBecauseCatIsRunningAsync(loadingDialog, "安装").ConfigureAwait(false))
-                return true;
-
-            loadingDialog?.SetMessage("正在安装启动器更新...");
-            loadingDialog?.ReportProgress(100);
-
-            if (changelogWindow == null)
-            {
-                Log.Error("更新日志窗口为空，直接进入更新安装流程。");
-                updateManager.ApplyUpdatesAndRestart(newRelease);
-                return false;
-            }
-
-            try
-            {
-                await changelogWindow.Dispatcher.InvokeAsync
-                (() =>
-                    {
-                        beforeShowChangelog?.Invoke();
-                        changelogWindow.UpdateVersion(newRelease.TargetFullRelease.Version.ToString());
-                        changelogWindow.ChangeLogText.Markdown = changelog;
-                        changelogWindow.ShowDialog();
-                    }
-                );
-
-                updateManager.ApplyUpdatesAndRestart(newRelease);
-                return false;
-            }
-            catch (Exception ex)
-            {
-                Log.Error(ex, "无法显示更新日志窗口，直接进入更新安装流程。");
-                updateManager.ApplyUpdatesAndRestart(newRelease);
-                return false;
-            }
-        }
-        catch (Exception ex)
-        {
-            // DcMiniLauncher: 更新源是 GitHub, 偶尔连不上; 不是 Velopack 安装的目录（直接解压 / 本地编译）也会走到这里。
-            // 上游在这里弹错并退出, 对我们来说「检查不了更新」不该挡住进游戏 —— 记日志, 照常启动。
-            Log.Warning(ex, "启动器更新检查失败, 继续使用当前版本: {Error}", GetUpdateFailureMessage(ex));
-            return true;
-        }
-    }
+    /// <summary>
+    ///     现在不能更新启动器时给用户看的原因; 可以更新时为 null
+    /// </summary>
+    internal static string? BlockedReason() =>
+        IsCatHostRunning() ? CAT_RUNNING_MESSAGE :
+        IsGameGuarded()    ? GAME_GUARDED_MESSAGE :
+                             null;
 
     /// <summary>无界面更新的结果: 有新版本, 但有启动器正守着游戏, 没装</summary>
     internal const string SILENT_GUARDED = "guarded";
@@ -289,36 +189,4 @@ internal class UpdateOrchestrator
 
         return false;
     }
-
-    private static async Task<bool> SkipBecauseCatIsRunningAsync(LoadingDialog? loadingDialog, string step)
-    {
-        if (IsCatHostRunning())
-        {
-            Log.Information("有游戏正在由 Cat 运行, 跳过启动器更新{Step}", step);
-            loadingDialog?.SetMessage(CAT_RUNNING_MESSAGE);
-        }
-        else if (IsGameGuarded())
-        {
-            Log.Information("有启动器正守着运行中的游戏, 跳过启动器更新{Step}", step);
-            loadingDialog?.SetMessage(GAME_GUARDED_MESSAGE);
-        }
-        else
-            return false;
-
-        await Task.Delay(CatRunningMessageDelay).ConfigureAwait(false);
-        return true;
-    }
-
-    internal static string GetUpdateFailureMessage(Exception exception) =>
-        exception switch
-        {
-            TimeoutException timeoutException => timeoutException.Message,
-            not null when exception.FindHttpRequestException() is { StatusCode: not null } httpRequestException => (int)httpRequestException.StatusCode switch
-            {
-                403 or 444 or 522 => $"更新源返回错误状态码 {(int)httpRequestException.StatusCode}{Environment.NewLine}{httpRequestException.Message}",
-                _                 => $"更新请求失败, 状态码 {(int)httpRequestException.StatusCode}{Environment.NewLine}{httpRequestException.Message}"
-            },
-            OperationCanceledException => "更新请求已被取消。",
-            _                          => exception.Message
-        };
 }

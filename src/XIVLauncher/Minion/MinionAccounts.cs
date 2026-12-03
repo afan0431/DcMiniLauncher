@@ -185,12 +185,12 @@ public static class MinionAccounts
     /// </summary>
     public static IReadOnlyList<string?> ConfiguredCnGameRoots()
     {
-        var settings = App.Settings;
+        var settings = AppRuntime.Settings!;
 
         if (settings == null)
             return [];
 
-        return [settings.GamePath?.FullName, settings.WeGamePath?.FullName];
+        return [settings.Game.GamePath?.FullName, settings.Game.WeGamePath?.FullName];
     }
 
     /// <summary>

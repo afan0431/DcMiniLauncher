@@ -24,7 +24,7 @@ internal sealed partial class InjectionOptionsViewModel : ObservableObject
         this.settings      = settings;
         this.dialogService = dialogService;
 
-        Minion          =  new MinionPickerViewModel(App.Settings, () => MinionCardSource.Load(), MinionAccounts.ConfiguredCnGameRoots);
+        Minion          =  new MinionPickerViewModel(AppRuntime.Settings!, () => MinionCardSource.Load(), MinionAccounts.ConfiguredCnGameRoots);
         Minion.Reloaded += RefreshStatus;
 
         ReloadFromSettings();
@@ -36,7 +36,7 @@ internal sealed partial class InjectionOptionsViewModel : ObservableObject
     public MinionPickerViewModel Minion { get; }
 
     /// <summary>
-    ///     本次启动是否注入 Dalamud, 直接落到 <see cref="Settings.LauncherSettingsV3.DalamudEnabled" />
+    ///     本次启动是否注入 Dalamud, 直接落到 <see cref="Settings.LauncherSettings.DalamudEnabled" />
     /// </summary>
     public bool WithDalamud
     {
@@ -46,7 +46,7 @@ internal sealed partial class InjectionOptionsViewModel : ObservableObject
             if (!SetProperty(ref field, value) || isReloading)
                 return;
 
-            App.Settings.DalamudEnabled = value;
+            AppRuntime.Settings!.Dalamud.Enabled = value;
 
             // 设置窗口与启动页共用同一个 SettingsWindowViewModel, 保持两边一致
             settings.EnableHooks = value;
@@ -69,7 +69,7 @@ internal sealed partial class InjectionOptionsViewModel : ObservableObject
             if (value && !TryEnableMinion())
                 return;
 
-            App.Settings.MinionAttachEnabled = value;
+            AppRuntime.Settings!.Minion.AttachEnabled = value;
             RefreshStatus();
         }
     }
@@ -89,8 +89,8 @@ internal sealed partial class InjectionOptionsViewModel : ObservableObject
 
         try
         {
-            WithDalamud = App.Settings.DalamudEnabled;
-            WithMinion  = App.Settings.MinionAttachEnabled;
+            WithDalamud = AppRuntime.Settings!.Dalamud.Enabled;
+            WithMinion  = AppRuntime.Settings!.Minion.AttachEnabled;
         }
         finally
         {
@@ -173,10 +173,10 @@ internal sealed partial class InjectionOptionsViewModel : ObservableObject
         else if (Minion.SelectedAccount == null)
             problems.Add($"分组 {Minion.SelectedGroup?.Id} 下没有可用账号");
 
-        if (string.IsNullOrEmpty(App.Settings.MinionPassword))
+        if (string.IsNullOrEmpty(AppRuntime.Settings!.Minion.Password))
             problems.Add("未填写 Minion 账号密码（在「设置 → Minion」里配置一次）");
 
-        if (string.IsNullOrWhiteSpace(App.Settings.MinionId))
+        if (string.IsNullOrWhiteSpace(AppRuntime.Settings!.Minion.Id))
             problems.Add("未填写 Minion 账号（在「设置 → Minion」里配置一次）");
 
         return problems;

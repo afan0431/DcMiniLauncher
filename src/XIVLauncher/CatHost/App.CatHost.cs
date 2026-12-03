@@ -1,14 +1,16 @@
 using System.IO;
 using Serilog;
 using Velopack;
-using XIVLauncher.Account;
+using XIVLauncher.Accounts;
 using XIVLauncher.CatHost;
-using XIVLauncher.Common.Constant;
+using XIVLauncher.Core.Constants;
 using XIVLauncher.Dalamud;
 using XIVLauncher.Settings;
 using XIVLauncher.Startup;
 using XIVLauncher.Support;
 using XIVLauncher.Update;
+using XIVLauncher.Core;
+using XIVLauncher.Application.Diagnostics;
 
 namespace XIVLauncher;
 
@@ -68,10 +70,9 @@ public partial class App
         {
             var args = CatHostMode.CommandLineArgs;
 
-            if (CatHostMode.GetOption(args, "--roamingPath") is { Length: > 0 } roamingPath)
-                Paths.OverrideRoamingPath(roamingPath);
+            AppRuntime.Paths = AppPaths.Create(CatHostMode.GetOption(args, "--roamingPath"));
 
-            LogInit.Setup(Path.Combine(Paths.RoamingPath, "output.log"), [.. args]);
+            LogInit.Setup(AppRuntime.Paths.LogPath, [.. args]);
             Log.Information("========================================================");
             Log.Information("[CatUpdate] 无界面检查启动器更新 (v{Version} - {Hash})", AppUtil.GetAssemblyVersion(), AppUtil.GetGitHash());
 
@@ -96,10 +97,9 @@ public partial class App
     {
         var args = CatHostMode.CommandLineArgs;
 
-        if (CatHostMode.GetOption(args, "--roamingPath") is { Length: > 0 } roamingPath)
-            Paths.OverrideRoamingPath(roamingPath);
+        AppRuntime.Paths = AppPaths.Create(CatHostMode.GetOption(args, "--roamingPath"));
 
-        LogInit.Setup(Path.Combine(Paths.RoamingPath, "output.log"), [.. args]);
+        LogInit.Setup(AppRuntime.Paths.LogPath, [.. args]);
         Log.Information("========================================================");
         Log.Information
         (
@@ -192,38 +192,41 @@ public partial class App
     private async Task InitializeCatHostContextAsync()
     {
         // 与界面启动用同一份设置和账号库, 但只读设置、不写回, 也不跑自动更新
-        var settings       = LauncherSettingsV3.Load(Paths.GetConfigPath());
-        var accountManager = new AccountManager(settings);
-        var credResult     = await accountManager.InitializeCredProviderAsync(settings.CredType).ConfigureAwait(false);
+        var settingsStore = new JsonSettingsStore(AppRuntime.Paths, readOnly: true);
+        settingsStore.Load();
+
+        var settings = settingsStore.Settings;
+        var paths    = AppRuntime.Paths.WithPatchPath(settings.Game.PatchPath);
+
+        var accountManager = CatAccounts.Open(settings, paths);
+        var credResult     = await accountManager.InitializeCredProviderAsync(settings.Account.CredType).ConfigureAwait(false);
 
         if (!credResult.Succeeded)
             throw new InvalidOperationException(credResult.UserMessage ?? "自动登录加密方式初始化失败");
 
-        var context = new StartupContext
-        {
-            Dispatcher          = Dispatcher,
-            Settings            = settings,
-            AccountManager      = accountManager,
-            CredTypeApplyResult = credResult
-        };
+        var diagnostics = new DiagnosticsService(paths, settingsStore, accountManager.Service, StartupHost.CreateBuildInfo());
 
-        context.Dalamud = new DalamudService
+        AppRuntime.Paths         = paths;
+        AppRuntime.SettingsStore = settingsStore;
+        AppRuntime.Accounts      = accountManager;
+        AppRuntime.Diagnostics   = diagnostics;
+
+        AppRuntime.Dalamud = new DalamudService
         (
             new DalamudHostPaths
             (
-                new DirectoryInfo(Path.Combine(Paths.RoamingPath, "addon")),
-                new DirectoryInfo(Path.Combine(Paths.RoamingPath, "runtime")),
-                new DirectoryInfo(Path.Combine(Paths.RoamingPath, "dalamudAssets")),
-                new DirectoryInfo(Paths.RoamingPath),
-                new DirectoryInfo(Paths.RoamingPath),
+                new DirectoryInfo(Path.Combine(AppRuntime.Paths.RoamingPath, "addon")),
+                new DirectoryInfo(Path.Combine(AppRuntime.Paths.RoamingPath, "runtime")),
+                new DirectoryInfo(Path.Combine(AppRuntime.Paths.RoamingPath, "dalamudAssets")),
+                new DirectoryInfo(AppRuntime.Paths.RoamingPath),
+                new DirectoryInfo(AppRuntime.Paths.RoamingPath),
                 new DirectoryInfo(AppContext.BaseDirectory)
             ),
             new CatDalamudProgressSink(),
             new AppDalamudGameVersionProvider(),
-            new AppDalamudTroubleshootingProvider()
+            new AppDalamudTroubleshootingProvider(diagnostics)
         );
 
-        StartupContext = context;
         Log.Information("[CatHost] 设置与账号库已加载, 账号 {Count} 个", accountManager.Accounts.Count);
     }
 }

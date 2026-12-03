@@ -3,9 +3,9 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Text;
-using XIVLauncher.Common;
-using XIVLauncher.Common.Game.Exceptions;
-using XIVLauncher.Common.Game.International;
+using XIVLauncher.Core;
+using XIVLauncher.Game.Exceptions;
+using XIVLauncher.Game.International;
 using Xunit;
 
 namespace XIVLauncher.Test.International;

@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.IO;
 using XIVLauncher.CatHost;
-using XIVLauncher.Common.Game;
-using XIVLauncher.Common.Util;
+using XIVLauncher.Game;
+using XIVLauncher.Core.Utilities;
 using Xunit;
 
 namespace XIVLauncher.Test.CatHost;
@@ -77,7 +77,7 @@ public sealed class CatHostLifecycleTests
 
         try
         {
-            await new RestartMonitor().MonitorAsync
+            await RestartMonitor.MonitorAsync
                                       (
                                           game,
                                           RestartMonitor.RestartOptions.Normal,
@@ -144,7 +144,7 @@ public sealed class CatHostLifecycleTests
 
         try
         {
-            await new RestartMonitor().MonitorAsync
+            await RestartMonitor.MonitorAsync
                                       (
                                           game,
                                           RestartMonitor.RestartOptions.Normal,
@@ -199,7 +199,7 @@ public sealed class CatHostLifecycleTests
 
         try
         {
-            await new RestartMonitor().MonitorAsync
+            await RestartMonitor.MonitorAsync
                                       (
                                           game,
                                           RestartMonitor.RestartOptions.Normal,

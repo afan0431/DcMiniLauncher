@@ -1,10 +1,12 @@
 using System.IO;
 using System.Text;
 using System.Text.Json;
-using XIVLauncher.Account;
-using XIVLauncher.Account.DeviceProfiles;
-using XIVLauncher.Common.Game;
+using XIVLauncher.Accounts;
+using XIVLauncher.Accounts.DeviceProfiles;
+using XIVLauncher.Core;
+using XIVLauncher.Game;
 using Xunit;
+using XIVLauncher.CatHost;
 
 namespace XIVLauncher.Test.Account;
 
@@ -68,11 +70,11 @@ public sealed class AccountManagerConcurrencyTests : IDisposable
 
         var second = CreateManager();
 
-        var secondPreset = second.CreateDeviceProfilePreset(CreatePreset("second").ToSnapshot(), DateTimeOffset.UtcNow.UtcTicks, null);
+        var secondPreset = second.DeviceProfiles.CreatePreset(CreatePreset("second").ToSnapshot(), DateTimeOffset.UtcNow.UtcTicks, null);
 
         var secondAlpha = Find(second, "alpha");
         secondAlpha.SdoQuickLoginSecret   = "new-secret";
-        secondAlpha.DeviceProfilePresetId = secondPreset.Id;
+        secondAlpha.DeviceProfilePresetID = secondPreset.ID;
         second.Save(secondAlpha);
 
         // 第一个实例保存其它行，再改同一行的其它列
@@ -86,7 +88,7 @@ public sealed class AccountManagerConcurrencyTests : IDisposable
         var reloaded      = CreateManager();
         var reloadedAlpha = Find(reloaded, "alpha");
         Assert.Equal("new-secret",         reloadedAlpha.SdoQuickLoginSecret);
-        Assert.Equal(secondPreset.Id,      reloadedAlpha.DeviceProfilePresetId);
+        Assert.Equal(secondPreset.ID,      reloadedAlpha.DeviceProfilePresetID);
         Assert.Equal("alpha-area",         reloadedAlpha.AreaName);
         Assert.Equal("beta-area",          Find(reloaded, "beta").AreaName);
 
@@ -121,7 +123,7 @@ public sealed class AccountManagerConcurrencyTests : IDisposable
 
         var second = CreateManager();
 
-        first.RemoveAccount(Find(first, "beta"));
+        first.Service.RemoveAccount(Find(first, "beta"));
 
         var secondAlpha = Find(second, "alpha");
         secondAlpha.SdoQuickLoginSecret = "alpha-secret";
@@ -143,14 +145,14 @@ public sealed class AccountManagerConcurrencyTests : IDisposable
     {
         var first  = CreateManager();
         var second = CreateManager();
-        _ = first.GetDeviceProfilePresets();
+        _ = first.DeviceProfiles.GetPresets();
 
-        var fromSecond = second.CreateDeviceProfilePreset(CreatePreset("second").ToSnapshot(), DateTimeOffset.UtcNow.UtcTicks, "second");
-        var fromFirst  = first.CreateDeviceProfilePreset(CreatePreset("first").ToSnapshot(),   DateTimeOffset.UtcNow.UtcTicks, "first");
+        var fromSecond = second.DeviceProfiles.CreatePreset(CreatePreset("second").ToSnapshot(), DateTimeOffset.UtcNow.UtcTicks, "second");
+        var fromFirst  = first.DeviceProfiles.CreatePreset(CreatePreset("first").ToSnapshot(),   DateTimeOffset.UtcNow.UtcTicks, "first");
 
         var stored = ReadPresetStore();
-        Assert.Contains(stored.Presets, preset => preset.Id == fromSecond.Id);
-        Assert.Contains(stored.Presets, preset => preset.Id == fromFirst.Id);
+        Assert.Contains(stored.Presets, preset => preset.ID == fromSecond.ID);
+        Assert.Contains(stored.Presets, preset => preset.ID == fromFirst.ID);
     }
 
     [Fact]
@@ -168,7 +170,7 @@ public sealed class AccountManagerConcurrencyTests : IDisposable
             {
                 while (!Volatile.Read(ref stop))
                 {
-                    _ = reader.GetDeviceProfilePresets();
+                    _ = reader.DeviceProfiles.GetPresets();
                     reads++;
                 }
             }
@@ -176,14 +178,14 @@ public sealed class AccountManagerConcurrencyTests : IDisposable
         readerThread.Start();
 
         for (var i = 0; i < PRESET_COUNT; i++)
-            writer.CreateDeviceProfilePreset(CreatePreset($"atomic-{i}").ToSnapshot(), DateTimeOffset.UtcNow.UtcTicks, null);
+            writer.DeviceProfiles.CreatePreset(CreatePreset($"atomic-{i}").ToSnapshot(), DateTimeOffset.UtcNow.UtcTicks, null);
 
         Volatile.Write(ref stop, true);
         readerThread.Join();
 
         Assert.True(reads > 0);
         Assert.Equal(PRESET_COUNT + 1, ReadPresetStore().Presets.Count);
-        Assert.Equal(PRESET_COUNT + 1, reader.GetDeviceProfilePresets().Count);
+        Assert.Equal(PRESET_COUNT + 1, reader.DeviceProfiles.GetPresets().Count);
         Assert.Empty(Directory.GetFiles(roamingPath, $"{PRESET_FILE_NAME}.corrupt-*"));
         Assert.Empty(Directory.GetFiles(roamingPath, $"{PRESET_FILE_NAME}.*.tmp"));
     }
@@ -208,10 +210,10 @@ public sealed class AccountManagerConcurrencyTests : IDisposable
         );
         finisher.Start();
 
-        var presets = manager.GetDeviceProfilePresets();
+        var presets = manager.DeviceProfiles.GetPresets();
         finisher.Join();
 
-        Assert.Contains(presets, preset => preset.Id == complete.Id);
+        Assert.Contains(presets, preset => preset.ID == complete.ID);
         Assert.Empty(Directory.GetFiles(roamingPath, $"{PRESET_FILE_NAME}.corrupt-*"));
     }
 
@@ -224,7 +226,7 @@ public sealed class AccountManagerConcurrencyTests : IDisposable
         File.WriteAllText(PresetFilePath, "{ \"Version\": 1, \"Presets\": [", new UTF8Encoding(false));
         File.WriteAllText(Path.Combine(roamingPath, "sharedDeviceProfile.json"), JsonSerializer.Serialize(legacy, JsonOptions), new UTF8Encoding(false));
 
-        var presets = manager.GetDeviceProfilePresets();
+        var presets = manager.DeviceProfiles.GetPresets();
 
         var backup = Assert.Single(Directory.GetFiles(roamingPath, $"{PRESET_FILE_NAME}.corrupt-*"));
         Assert.Equal("{ \"Version\": 1, \"Presets\": [", File.ReadAllText(backup));
@@ -235,10 +237,10 @@ public sealed class AccountManagerConcurrencyTests : IDisposable
 
     private string PresetFilePath => Path.Combine(roamingPath, PRESET_FILE_NAME);
 
-    private AccountManager CreateManager() =>
-        new(new TestAccountSettingsStore(), roamingPath);
+    private CatAccounts CreateManager() =>
+        CatAccounts.Open(new TestAccountSettingsStore(), AppPaths.Create(roamingPath));
 
-    private static XIVAccount Find(AccountManager manager, string userName) =>
+    private static XIVAccount Find(CatAccounts manager, string userName) =>
         manager.FindAccount(userName, XIVAccountType.Sdo) ?? throw new InvalidOperationException($"找不到账号 {userName}");
 
     private static XIVAccount CreateAccount(string userName)
@@ -258,18 +260,18 @@ public sealed class AccountManagerConcurrencyTests : IDisposable
     private static DeviceProfilePreset CreatePreset(string name) =>
         new()
         {
-            Id                = Guid.NewGuid().ToString("N"),
+            ID                = Guid.NewGuid().ToString("N"),
             Remark            = name,
-            DeviceId          = $"device-{name}",
+            DeviceID          = $"device-{name}",
             MacAddress        = $"mac-{name}",
             HostName          = $"host-{name}",
-            GeneratedUtcTicks = DateTimeOffset.UtcNow.UtcTicks
+            GeneratedUTCTicks = DateTimeOffset.UtcNow.UtcTicks
         };
 
     private static DeviceProfilePresetStoreState BuildStore(params DeviceProfilePreset[] presets) =>
         new()
         {
-            SharedPresetId = presets[0].Id,
+            SharedPresetID = presets[0].ID,
             Presets        = presets
         };
 

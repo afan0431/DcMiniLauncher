@@ -3,10 +3,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using Serilog;
-using XIVLauncher.Account;
 using XIVLauncher.CatHost;
-using XIVLauncher.Dalamud;
-using XIVLauncher.Settings;
 using XIVLauncher.Startup;
 using XIVLauncher.Windows;
 using XIVLauncher.Windows.Main;
@@ -15,49 +12,10 @@ namespace XIVLauncher;
 
 public partial class App
 {
-    #region 静态属性
-
-    public static StartupContext StartupContext { get; private set; } = null!;
-
-    public static LauncherSettingsV3 Settings
-    {
-        get
-        {
-            var context = GetStartupContext();
-            return context.Settings ?? throw new InvalidOperationException("设置尚未初始化");
-        }
-    }
-
-    public static AccountManager AccountManager
-    {
-        get
-        {
-            var context = GetStartupContext();
-            return context.AccountManager ?? throw new InvalidOperationException("账号管理器尚未初始化");
-        }
-    }
-
-    public static DalamudService Dalamud
-    {
-        get
-        {
-            var context = GetStartupContext();
-            return context.Dalamud ?? throw new InvalidOperationException("Dalamud 服务尚未初始化");
-        }
-    }
-
-    #endregion
-
-    #region 字段
-
-    private StartupOrchestrator? orchestrator;
-    private MainWindow?          mainWindow;
+    private StartupHost? startupHost;
+    private MainWindow?  mainWindow;
 
     private bool isUseFullExceptionHandler;
-
-    #endregion
-
-    #region 入口
 
     public App()
     {
@@ -95,15 +53,18 @@ public partial class App
 
         try
         {
-            orchestrator   = new(Dispatcher);
-            StartupContext = orchestrator.GetContext();
+            startupHost = new(Dispatcher);
 
             try
             {
-                await orchestrator.RunAsync();
+                await startupHost.RunAsync();
 
-                if (StartupContext.IsRestartingForUpdate)
+                if (startupHost.Context.IsRestartingForUpdate)
+                {
+                    Shutdown();
+
                     return;
+                }
 
                 await OnStartupCompletedAsync();
             }
@@ -125,14 +86,11 @@ public partial class App
     {
         isUseFullExceptionHandler = true;
 
-        mainWindow = new MainWindow();
+        mainWindow = startupHost!.CreateMainWindow();
+        MainWindow = mainWindow;
+
         await mainWindow.InitializeAsync();
-
     }
-
-    #endregion
-
-    #region 事件处理
 
     private void OnUnobservedTaskException
     (
@@ -140,7 +98,8 @@ public partial class App
         UnobservedTaskExceptionEventArgs e
     )
     {
-        if (e.Observed) return;
+        if (e.Observed)
+            return;
 
         if (CatHostMode.IsActive)
         {
@@ -208,9 +167,4 @@ public partial class App
             }
         );
     }
-
-    #endregion
-
-    private static StartupContext GetStartupContext() =>
-        StartupContext ?? throw new InvalidOperationException("启动上下文尚未初始化");
 }

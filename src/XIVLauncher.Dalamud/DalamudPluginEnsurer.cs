@@ -4,8 +4,8 @@ using System.Text;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Serilog;
-using XIVLauncher.Common.Http;
-using XIVLauncher.Common.Util;
+using XIVLauncher.Core.Http;
+using XIVLauncher.Core.Utilities;
 
 namespace XIVLauncher.Dalamud;
 
@@ -299,7 +299,7 @@ public static class DalamudPluginEnsurer
 
     private static HttpClient CreateHttp()
     {
-        var http = XLHttpClientFactory.Create(TimeSpan.FromSeconds(10), 50, DecompressionMethods.All);
+        var http = XLHTTPClientFactory.Create(TimeSpan.FromSeconds(10), 50, DecompressionMethods.All);
         http.Timeout = TimeSpan.FromMinutes(2);
         http.DefaultRequestHeaders.UserAgent.ParseAdd("XIVLauncherCN");
         return http;

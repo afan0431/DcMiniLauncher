@@ -1,8 +1,9 @@
 using System.Diagnostics;
 using Serilog;
-using XIVLauncher.Account;
-using XIVLauncher.Account.Cred;
+using XIVLauncher.Accounts;
+using XIVLauncher.Accounts.Cred;
 using XIVLauncher.Minion;
+using XIVLauncher.CatHost;
 
 namespace XIVLauncher.InGame;
 
@@ -136,7 +137,7 @@ public sealed class GameRecordWriter
     /// <summary>
     ///     加密凭证写进记录; 账号库选了「不加密」时不存（记录目录本机所有用户可读）
     /// </summary>
-    public static async Task<string?> EncryptOrNullAsync(AccountManager accountManager, string? text) =>
+    public static async Task<string?> EncryptOrNullAsync(CatAccounts accountManager, string? text) =>
         string.IsNullOrEmpty(text) || accountManager.CurrentCredType == CredType.NoEncryption
             ? null
             : await accountManager.Encrypt(text).ConfigureAwait(false);

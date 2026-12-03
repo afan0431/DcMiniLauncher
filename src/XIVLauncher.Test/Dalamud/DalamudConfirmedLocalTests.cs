@@ -71,12 +71,12 @@ public sealed class DalamudConfirmedLocalTests : IDisposable
     }
 
     private DalamudUpdater OfflineUpdater() =>
-        new(Addon, Runtime, Assets, new HttpClient(new RefusingHandler()));
+        new(Addon, Runtime, Assets, root.FullName, new HttpClient(new RefusingHandler()));
 
     private static DalamudUpdater RunToEnd(DalamudUpdater updater)
     {
         updater.Run(true);
-        updater.WaitForCompletion();
+        updater.WaitForCompletionAsync().GetAwaiter().GetResult();
         return updater;
     }
 
@@ -109,7 +109,7 @@ public sealed class DalamudConfirmedLocalTests : IDisposable
         Assert.True(updater.UsingConfirmedLocal);
         Assert.Equal(Path.Combine(Hooks.FullName, VERSION, "Dalamud.Injector.exe"), updater.Runner!.FullName);
         Assert.Equal(Path.Combine(Assets.FullName, "6"), updater.AssetDirectory!.FullName);
-        Assert.Equal(DalamudSession.DalamudInstallState.Ok, Session(updater, GAME).EnsureReady(root));
+        Assert.Equal(DalamudSession.DalamudInstallState.Ok, Session(updater, GAME).EnsureReadyAsync(root).GetAwaiter().GetResult());
     }
 
     [Fact]
@@ -120,7 +120,7 @@ public sealed class DalamudConfirmedLocalTests : IDisposable
 
         var updater = RunToEnd(OfflineUpdater());
 
-        var ex = Assert.Throws<DalamudRunnerException>(() => Session(updater, "2026.12.01.0000.0000").EnsureReady(root));
+        var ex = Assert.Throws<DalamudRunnerException>(() => Session(updater, "2026.12.01.0000.0000").EnsureReadyAsync(root).GetAwaiter().GetResult());
         Assert.Contains("不一定适用", ex.Message);
     }
 

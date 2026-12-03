@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using Serilog;
-using XIVLauncher.Common.Util;
+using XIVLauncher.Core.Utilities;
 using XIVLauncher.Minion;
 
 namespace XIVLauncher.CatHost;
@@ -70,7 +70,7 @@ public static class CatMinionReservations
             return (CatCodes.MINION_NOT_CONFIGURED, $"找不到 {MinionInstall.GetLauncherExePath(installPath)}, 请在 DcMiniLauncher「设置 → Minion」里指定安装目录");
 
         // 指定了配置: 本机 Profiler 里没有这个配置就不起游戏（与找不到 Minion 一样在启动前报）; 关掉客户端目录时配置不生效, 不查
-        if (App.Settings?.MinionClientDirEnabled != false && ProfileError(installPath, minion.Profile) is { } profileError)
+        if (AppRuntime.Settings?.Minion.ClientDirEnabled != false && ProfileError(installPath, minion.Profile) is { } profileError)
             return profileError;
 
         return null;

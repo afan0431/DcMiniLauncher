@@ -1,11 +1,11 @@
 using System.Diagnostics;
 using System.IO;
 using Serilog;
-using XIVLauncher.Common;
-using XIVLauncher.Common.Constant;
-using XIVLauncher.Common.Game;
-using XIVLauncher.Common.Game.International;
-using XIVLauncher.Common.Util;
+using XIVLauncher.Core;
+using XIVLauncher.Core.Constants;
+using XIVLauncher.Game;
+using XIVLauncher.Game.International;
+using XIVLauncher.Core.Utilities;
 using XIVLauncher.Dalamud;
 using XIVLauncher.Dalamud.International;
 using XIVLauncher.Minion;
@@ -126,21 +126,21 @@ internal sealed class CatInternationalRealEnvironment(Func<Task> ensureInitializ
     ///     国际服专用的根目录: %APPDATA%\XIVLauncherCN\international（跟着 --roamingPath 走）。
     ///     其下是国际服 Dalamud 的本体、运行时、资源、配置、插件、日志, 以及登录页地址模板的本地缓存; 国服的东西一样都不放这里
     /// </summary>
-    public static DirectoryInfo InternationalRoot => new(Path.Combine(Paths.RoamingPath, "international"));
+    public static DirectoryInfo InternationalRoot => new(Path.Combine(AppRuntime.Paths.RoamingPath, "international"));
 
     public Task EnsureInitializedAsync() => ensureInitialized();
 
     public CatInternationalSettings ReadSettings()
     {
-        var settings = App.Settings;
+        var settings = AppRuntime.Settings!;
 
         return new CatInternationalSettings
         (
-            settings.InternationalGamePath?.FullName,
-            settings.InternationalLanguage,
-            settings.DPIAwareness,
-            settings.DalamudLoadMethod,
-            (int)settings.DalamudInjectionDelayMS
+            settings.Game.InternationalGamePath?.FullName,
+            settings.Game.InternationalLanguage,
+            settings.Game.DPIAwareness,
+            settings.Dalamud.LoadMethod,
+            (int)settings.Dalamud.InjectionDelayMS
         );
     }
 
@@ -197,7 +197,7 @@ internal sealed class CatInternationalRealEnvironment(Func<Task> ensureInitializ
 
             service.Updater.Run();
 
-            if (session.EnsureReady(gamePath) == DalamudSession.DalamudInstallState.Ok)
+            if (session.EnsureReadyAsync(gamePath).GetAwaiter().GetResult() == DalamudSession.DalamudInstallState.Ok)
                 return (new DalamudSessionAdapter(session, service.Updater), null);
 
             return
@@ -215,7 +215,7 @@ internal sealed class CatInternationalRealEnvironment(Func<Task> ensureInitializ
     }
 
     /// <summary>
-    ///     出处: goatcorp XIVLauncher.Common.Windows/WindowsGameRunner.cs:22-40（有 Dalamud 加 __COMPAT_LAYER 后交给注入器, 否则挂起创建 → 关 SeDebug → 恢复）;
+    ///     出处: goatcorp XIVLauncher.Core.Windows/WindowsGameRunner.cs:22-40（有 Dalamud 加 __COMPAT_LAYER 后交给注入器, 否则挂起创建 → 关 SeDebug → 恢复）;
     ///     WindowsDalamudRunner.cs:54-55（DALAMUD_RUNTIME / DOTNET_ROOT）; DalamudLauncher.cs:123-125（DALAMUD_BRANCH）。
     ///     不调国服的 GameArgumentInterop.Fixer（那是改写国服游戏里盛趣登录函数用的）。
     /// </summary>
@@ -238,13 +238,13 @@ internal sealed class CatInternationalRealEnvironment(Func<Task> ensureInitializ
             if (!string.IsNullOrWhiteSpace(adapter.Updater.ResolvedBranch?.Track))
                 startRequest.Environment["DALAMUD_BRANCH"] = adapter.Updater.ResolvedBranch.Track;
 
-            return adapter.Session.LaunchGame(new FileInfo(startRequest.ExePath), startRequest.Arguments, startRequest.Environment);
+            return adapter.Session.LaunchGame(new FileInfo(startRequest.EXEPath), startRequest.Arguments, startRequest.Environment);
         }
 
-        return NativeAclFix.LaunchGame
+        return NativeACLFix.LaunchGame
         (
             startRequest.WorkingDirectory,
-            startRequest.ExePath,
+            startRequest.EXEPath,
             startRequest.Arguments,
             startRequest.Environment,
             startRequest.DpiAwareness,

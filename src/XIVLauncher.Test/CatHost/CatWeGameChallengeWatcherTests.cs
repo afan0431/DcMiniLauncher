@@ -3,7 +3,7 @@ using System.IO;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using XIVLauncher.CatHost;
-using XIVLauncher.Common.Game;
+using XIVLauncher.Game;
 using XIVLauncher.Login.WeGame;
 using Xunit;
 

@@ -2,9 +2,10 @@ using System.IO;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using XIVLauncher.Common.Constant;
-using XIVLauncher.Common.Util;
+using XIVLauncher.Core;
+using XIVLauncher.Core.Utilities;
 using XIVLauncher.Login.WeGame;
+using XIVLauncher.Settings;
 using XIVLauncher.Windows.Services;
 
 namespace XIVLauncher.Windows.ViewModel;
@@ -28,24 +29,31 @@ internal sealed partial class FirstTimeSetupViewModel : ObservableObject
 
     public bool WasCompleted { get; private set; }
 
-    private readonly IDialogService   _dialogService;
-    private readonly IShortcutService _shortcutService;
+    private readonly IDialogService   dialogService;
+    private readonly ISettingsStore   settingsStore;
+    private readonly IShortcutService shortcutService;
 
     public FirstTimeSetupViewModel
     (
-        IDialogService?   dialogService     = null,
-        IShortcutService? shortcutService   = null,
-        string?           initialGamePath   = null,
-        string?           initialWeGamePath = null,
-        string?           initialPatchPath  = null
+        IDialogService   dialogService,
+        IShortcutService shortcutService,
+        ISettingsStore   settingsStore,
+        AppPaths         appPaths
     )
     {
-        _dialogService   = dialogService   ?? new DialogService();
-        _shortcutService = shortcutService ?? new ShortcutService();
+        this.dialogService   = dialogService;
+        this.shortcutService = shortcutService;
+        this.settingsStore   = settingsStore;
 
-        GamePath   = initialGamePath   ?? string.Empty;
-        WeGamePath = initialWeGamePath ?? string.Empty;
-        PatchPath  = initialPatchPath  ?? Paths.ResolvePatchPath(null, Paths.RoamingPath).FullName;
+        var detectedGamePath = AppPaths.DetectGamePath();
+        var settings         = settingsStore.Settings;
+
+        GamePath = settings.Game.GamePath?.FullName ??
+                   (GameHelpers.IsValidGamePath(detectedGamePath) ?
+                        detectedGamePath :
+                        string.Empty);
+        WeGamePath = settings.Game.WeGamePath?.FullName ?? string.Empty;
+        PatchPath  = AppPaths.ResolvePatchPath(settings.Game.PatchPath, appPaths.RoamingPath).FullName;
     }
 
     [RelayCommand]
@@ -61,17 +69,17 @@ internal sealed partial class FirstTimeSetupViewModel : ObservableObject
                 return;
 
             case 1:
-                App.Settings.Update
+                settingsStore.Update
                 (settings =>
                     {
-                        settings.GamePath = string.IsNullOrWhiteSpace(GamePath) ?
-                                                null! :
-                                                new DirectoryInfo(GamePath);
-                        settings.WeGamePath = string.IsNullOrWhiteSpace(WeGamePath) ?
-                                                  null :
-                                                  new DirectoryInfo(WeGamePath);
-                        settings.PatchPath      = new DirectoryInfo(PatchPath);
-                        settings.DalamudEnabled = EnableDalamud;
+                        settings.Game.GamePath = string.IsNullOrWhiteSpace(GamePath) ?
+                                                     null :
+                                                     new DirectoryInfo(GamePath);
+                        settings.Game.WeGamePath = string.IsNullOrWhiteSpace(WeGamePath) ?
+                                                       null :
+                                                       new DirectoryInfo(WeGamePath);
+                        settings.Game.PatchPath  = new DirectoryInfo(PatchPath);
+                        settings.Dalamud.Enabled = EnableDalamud;
                     }
                 );
 
@@ -97,13 +105,13 @@ internal sealed partial class FirstTimeSetupViewModel : ObservableObject
         try
         {
             var desktop      = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-            var launcherPath = Paths.ResolveExecutablePath();
+            var launcherPath = AppPaths.ResolveExecutablePath();
 
-            _shortcutService.CreateShortcut(desktop, "XIVLauncherCN (Soil)", launcherPath);
+            shortcutService.CreateShortcut(desktop, "XIVLauncherCN (Soil)", launcherPath);
         }
         catch
         {
-            _dialogService.ShowMessage
+            dialogService.ShowMessage
             (
                 "创建桌面快捷方式失败，如有需要请稍后手动创建。",
                 "XIVLauncherCN (Soil)",
@@ -117,7 +125,7 @@ internal sealed partial class FirstTimeSetupViewModel : ObservableObject
     {
         if (string.IsNullOrWhiteSpace(GamePath) && string.IsNullOrWhiteSpace(WeGamePath))
         {
-            _dialogService.ShowMessage
+            dialogService.ShowMessage
             (
                 "请至少选择一个游戏目录。",
                 "错误",
@@ -135,7 +143,7 @@ internal sealed partial class FirstTimeSetupViewModel : ObservableObject
         if (!string.IsNullOrWhiteSpace(WeGamePath) &&
             (!WeGamePathValidator.IsValidGameRoot(WeGamePath) || !WeGamePathValidator.IsValidSdologinDir(WeGamePathValidator.DeriveSdologinDir(WeGamePath))))
         {
-            _dialogService.ShowMessage
+            dialogService.ShowMessage
             (
                 "未找到 WeGame 游戏标记或 sdologin.exe, 请重新选择游戏根目录。",
                 "错误",
@@ -154,7 +162,7 @@ internal sealed partial class FirstTimeSetupViewModel : ObservableObject
     {
         if (string.IsNullOrWhiteSpace(PatchPath))
         {
-            _dialogService.ShowMessage
+            dialogService.ShowMessage
             (
                 "请选择补丁存储目录。",
                 "错误",
@@ -174,7 +182,7 @@ internal sealed partial class FirstTimeSetupViewModel : ObservableObject
         }
         catch (Exception)
         {
-            _dialogService.ShowMessage
+            dialogService.ShowMessage
             (
                 "补丁存储目录格式无效, 请重新选择。",
                 "错误",
@@ -197,7 +205,7 @@ internal sealed partial class FirstTimeSetupViewModel : ObservableObject
         if (string.Equals(normalizedGamePath,   normalizedPatchPath, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(normalizedWeGamePath, normalizedPatchPath, StringComparison.OrdinalIgnoreCase))
         {
-            _dialogService.ShowMessage
+            dialogService.ShowMessage
             (
                 "游戏目录和补丁目录不能相同, 请重新选择。",
                 "错误",
@@ -216,7 +224,7 @@ internal sealed partial class FirstTimeSetupViewModel : ObservableObject
     {
         if (!GameHelpers.LetChoosePath(GamePath))
         {
-            _dialogService.ShowMessage
+            dialogService.ShowMessage
             (
                 "请选择游戏根目录，不要直接选到 Game 子目录。",
                 "错误",
@@ -228,7 +236,7 @@ internal sealed partial class FirstTimeSetupViewModel : ObservableObject
 
         if (!GameHelpers.IsValidGamePath(GamePath))
         {
-            var result = _dialogService.ShowMessage
+            var result = dialogService.ShowMessage
             (
                 "当前目录中没有检测到游戏安装，是否继续？你也可以稍后登录时再安装游戏。",
                 "XIVLauncherCN (Soil)",
@@ -241,7 +249,7 @@ internal sealed partial class FirstTimeSetupViewModel : ObservableObject
 
         if (GamePath.StartsWith('C'))
         {
-            var result = _dialogService.ShowMessage
+            var result = dialogService.ShowMessage
             (
                 "你选择的游戏目录位于 C 盘。XIVLauncherCN 可能无法正常登录，建议将游戏移动到其他磁盘，或以管理员身份运行启动器。是否继续？",
                 "XIVLauncherCN (Soil)",

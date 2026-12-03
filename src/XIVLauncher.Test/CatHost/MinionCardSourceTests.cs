@@ -406,9 +406,9 @@ public sealed class MinionCardSourceTests : IDisposable
         Assert.True(picker.FromWorkbench);
         Assert.Equal(["卡 3", "卡 7"], picker.Cards.Select(card => card.DisplayName));
         Assert.Equal(3, picker.SelectedCard!.Number);
-        Assert.Null(settings.MinionCardFingerprint);
-        Assert.Null(settings.MinionGroup);
-        Assert.Null(settings.MinionAccountUid);
+        Assert.Null(settings.Minion.CardFingerprint);
+        Assert.Null(settings.Minion.Group);
+        Assert.Null(settings.Minion.AccountUid);
         Assert.Equal(new MinionSelection(MinionCardSourceKind.Workbench, MinionCards.Fingerprint(KEYCODE_B), null, null), picker.CurrentSelection);
     }
 
@@ -421,7 +421,7 @@ public sealed class MinionCardSourceTests : IDisposable
         picker.Refresh();
 
         picker.SelectedCard = picker.Cards.Single(card => card.Number == 7);
-        Assert.Equal(MinionCards.Fingerprint(KEYCODE_A), settings.MinionCardFingerprint);
+        Assert.Equal(MinionCards.Fingerprint(KEYCODE_A), settings.Minion.CardFingerprint);
 
         // 工作台新写了一张卡, 下拉打开时重读
         WriteWorkbenchFile
@@ -442,7 +442,7 @@ public sealed class MinionCardSourceTests : IDisposable
 
         Assert.Equal(["卡 1", "卡 7"], picker.Cards.Select(card => card.DisplayName));
         Assert.Equal(7, picker.SelectedCard!.Number);
-        Assert.Equal(MinionCards.Fingerprint(KEYCODE_A), settings.MinionCardFingerprint);
+        Assert.Equal(MinionCards.Fingerprint(KEYCODE_A), settings.Minion.CardFingerprint);
     }
 
     [Fact]
@@ -457,13 +457,13 @@ public sealed class MinionCardSourceTests : IDisposable
         Assert.True(picker.FromAccountsJson);
         Assert.Equal("5", picker.SelectedGroup!.Id);
         Assert.Equal(ROW_UID, Assert.Single(picker.AccountsInGroup).Uid);
-        Assert.Null(settings.MinionGroup);
+        Assert.Null(settings.Minion.Group);
 
         picker.SelectedGroup = null;
         picker.SelectedGroup = picker.Groups.Single();
 
-        Assert.Equal("5", settings.MinionGroup);
-        Assert.Equal(ROW_UID, settings.MinionAccountUid);
+        Assert.Equal("5", settings.Minion.Group);
+        Assert.Equal(ROW_UID, settings.Minion.AccountUid);
         Assert.Equal(new MinionSelection(MinionCardSourceKind.AccountsJson, null, "5", ROW_UID), picker.CurrentSelection);
     }
 
@@ -482,7 +482,7 @@ public sealed class MinionCardSourceTests : IDisposable
 
         Assert.True(picker.FromAccountsJson);
         Assert.Null(picker.SelectedCard);
-        Assert.Equal(MinionCards.Fingerprint(KEYCODE_A), settings.MinionCardFingerprint);
+        Assert.Equal(MinionCards.Fingerprint(KEYCODE_A), settings.Minion.CardFingerprint);
     }
 
     [Fact]
@@ -523,10 +523,10 @@ public sealed class MinionCardSourceTests : IDisposable
     private static MinionSelection RowSelection(string uid) =>
         new(MinionCardSourceKind.AccountsJson, null, "5", uid);
 
-    private LauncherSettingsV3 LoadSettings() =>
-        LauncherSettingsV3.Load(Path.Combine(directory.FullName, "launcherConfigV3.json"));
+    private LauncherSettings LoadSettings() =>
+        new();
 
-    private MinionPickerViewModel Picker(LauncherSettingsV3 settings) =>
+    private MinionPickerViewModel Picker(LauncherSettings settings) =>
         new(settings, Load, () => CnRoots);
 
     private static object WorkbenchJson() =>

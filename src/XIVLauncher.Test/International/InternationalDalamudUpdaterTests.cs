@@ -5,8 +5,8 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using XIVLauncher.Common;
-using XIVLauncher.Common.Constant;
+using XIVLauncher.Core;
+using XIVLauncher.Core.Constants;
 using XIVLauncher.Dalamud;
 using XIVLauncher.Dalamud.International;
 using Xunit;
@@ -178,7 +178,7 @@ public sealed class InternationalDalamudUpdaterTests : IDisposable
     private static void RunToEnd(InternationalDalamudUpdater updater)
     {
         updater.Run();
-        updater.WaitForCompletion();
+        updater.WaitForCompletionAsync().GetAwaiter().GetResult();
     }
 
     private static int Count(FakeHttpHandler server, string url) =>
@@ -383,7 +383,7 @@ public sealed class InternationalDalamudUpdaterTests : IDisposable
         service.Updater.Run();
         var session = service.CreateSession(game.Root, new DalamudLaunchOptions(DalamudLoadMethod.EntryPoint, 0, false, false, false), ClientLanguage.English, "{}");
 
-        Assert.Throws<DalamudRunnerException>(() => session.EnsureReady(game.Root));
+        Assert.Throws<DalamudRunnerException>(() => session.EnsureReadyAsync(game.Root).GetAwaiter().GetResult());
         Assert.Equal(DalamudUpdater.DownloadState.NoIntegrity, service.Updater.State);
         Assert.NotNull(service.Updater.EnsurementException);
         Assert.Equal(3, server.Requests.Count);
@@ -399,7 +399,7 @@ public sealed class InternationalDalamudUpdaterTests : IDisposable
         service.Updater.Run();
         var session = service.CreateSession(game.Root, new DalamudLaunchOptions(DalamudLoadMethod.EntryPoint, 0, false, false, false), ClientLanguage.French, "{}");
 
-        Assert.Equal(DalamudSession.DalamudInstallState.Ok, session.EnsureReady(game.Root));
+        Assert.Equal(DalamudSession.DalamudInstallState.Ok, session.EnsureReadyAsync(game.Root).GetAwaiter().GetResult());
         Assert.True(service.Updater.ReCheckVersion(game.Root));
     }
 
@@ -413,7 +413,7 @@ public sealed class InternationalDalamudUpdaterTests : IDisposable
         service.Updater.Run();
         var session = service.CreateSession(game.Root, new DalamudLaunchOptions(DalamudLoadMethod.EntryPoint, 0, false, false, false), ClientLanguage.English, "{}");
 
-        Assert.Equal(DalamudSession.DalamudInstallState.OutOfDate, session.EnsureReady(game.Root));
+        Assert.Equal(DalamudSession.DalamudInstallState.OutOfDate, session.EnsureReadyAsync(game.Root).GetAwaiter().GetResult());
         Assert.False(service.Updater.ReCheckVersion(game.Root));
         Assert.Equal("2026.08.01.0000.0000", service.Updater.ResolvedBranch!.SupportedGameVer);
     }
@@ -446,7 +446,7 @@ public sealed class InternationalDalamudUpdaterTests : IDisposable
     [Fact]
     public async Task UpdateLockHeldByAnother_TimesOut_WithoutTouchingAnything_ThenSucceedsOnceReleased()
     {
-        var lockName = XIVLauncher.Common.Util.CrossProcessMutex.NameForPath("DcMiniLauncher-IntlDalamudUpdate", Paths.AddonDirectory.FullName);
+        var lockName = XIVLauncher.Core.Utilities.CrossProcessMutex.NameForPath("DcMiniLauncher-IntlDalamudUpdate", Paths.AddonDirectory.FullName);
         var server   = NewServer();
 
         InternationalDalamudUpdater NewLockedOutUpdater() =>
@@ -467,7 +467,7 @@ public sealed class InternationalDalamudUpdaterTests : IDisposable
                 }
             );
 
-        using (await XIVLauncher.Common.Util.CrossProcessMutex.AcquireAsync(lockName, TimeSpan.FromSeconds(10)))
+        using (await XIVLauncher.Core.Utilities.CrossProcessMutex.AcquireAsync(lockName, TimeSpan.FromSeconds(10)))
         {
             using var blocked = NewLockedOutUpdater();
             RunToEnd(blocked);

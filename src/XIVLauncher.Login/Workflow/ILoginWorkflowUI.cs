@@ -1,4 +1,4 @@
-using XIVLauncher.Account;
+using XIVLauncher.Accounts;
 using XIVLauncher.Login.Models;
 
 namespace XIVLauncher.Login.Workflow;
@@ -19,7 +19,7 @@ public interface ILoginWorkflowUI
 
     NewAccountDeviceProfileChoice PromptQRCodeDeviceProfileChoice();
 
-    bool ConfigureTemporaryAccountDeviceProfile(XIVAccount account, AccountManager accountManager);
+    bool ConfigureTemporaryAccountDeviceProfile(XIVAccount account, IDeviceProfileService deviceProfileService);
 
     void ShowError(string message);
 
@@ -29,5 +29,5 @@ public interface ILoginWorkflowUI
 
     string? PromptWeGameInstallDirectory(string? currentPath);
 
-    Task<bool> TryElevatedCopyVersionDllAsync(string sourcePath, string destinationPath, CancellationToken cancellationToken);
+    Task<bool> TryElevatedCopyVersionDLLAsync(string sourcePath, string destinationPath, CancellationToken cancellationToken);
 }

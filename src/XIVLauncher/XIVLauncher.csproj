@@ -3,7 +3,7 @@
         <Product>XIVLauncherCN (Soil)</Product>
         <AssemblyTitle>XIVLauncherCN (Soil)</AssemblyTitle>
         <Description>Custom launcher for the most critically acclaimed MMO's CN server.</Description>
-        <VersionPrefix>2.5.4</VersionPrefix>
+        <VersionPrefix>3.0.3</VersionPrefix>
     </PropertyGroup>
 
     <PropertyGroup>
@@ -46,16 +46,10 @@
     </ItemGroup>
 
     <ItemGroup>
-        <Content Include="Resources\aria2c-xl.exe">
-            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-        </Content>
         <Content Include="Resources\CHANGELOG.txt">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </Content>
         <Content Include="Resources\Fonts\LICENSE.HarmonyOSSans.txt">
-            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-        </Content>
-        <Content Include="Resources\COPYING.aria2">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </Content>
         <Content Include="Resources\LICENSE.txt">
@@ -69,43 +63,39 @@
     </ItemGroup>
 
     <ItemGroup>
-        <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
-            <_Parameter1>XIVLauncher.Test</_Parameter1>
-        </AssemblyAttribute>
-    </ItemGroup>
-
-    <ItemGroup>
-        <PackageReference Include="CalcBinding"/>
         <PackageReference Include="CommandLineParser"/>
-        <PackageReference Include="Downloader"/>
-        <PackageReference Include="Dragablz"/>
-        <PackageReference Include="Extended.Wpf.Toolkit"/>
+        <PackageReference Include="CommunityToolkit.Mvvm"/>
+        <PackageReference Include="DailyRoutines.CodeAnalysis">
+          <PrivateAssets>all</PrivateAssets>
+          <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+        </PackageReference>
         <PackageReference Include="MahApps.Metro.IconPacks"/>
         <PackageReference Include="MaterialDesignThemes"/>
         <PackageReference Include="MdXaml"/>
         <PackageReference Include="MdXaml.Plugins"/>
-        <PackageReference Include="Microsoft.WindowsAPICodePack-Shell"/>
+        <PackageReference Include="Microsoft.Extensions.DependencyInjection"/>
         <PackageReference Include="Serilog"/>
         <PackageReference Include="EmbedIO"/>
+        <PackageReference Include="System.IO.Ports"/>
         <PackageReference Include="Serilog.Enrichers.Sensitive"/>
         <PackageReference Include="Serilog.Sinks.Async"/>
         <PackageReference Include="Serilog.Sinks.Console"/>
         <PackageReference Include="Serilog.Sinks.Debug"/>
         <PackageReference Include="Serilog.Sinks.File"/>
-        <PackageReference Include="SharedMemory"/>
-        <PackageReference Include="System.IO.Ports"/>
-        <PackageReference Include="CommunityToolkit.Mvvm"/>
         <PackageReference Include="Velopack"/>
         <PackageReference Include="ZXing.Net"/>
     </ItemGroup>
 
     <ItemGroup>
-        <ProjectReference Include="..\XIVLauncher.Account\XIVLauncher.Account.csproj"/>
-        <ProjectReference Include="..\XIVLauncher.CompanionApp\XIVLauncher.CompanionApp.csproj"/>
-        <ProjectReference Include="..\XIVLauncher.Common\XIVLauncher.Common.csproj"/>
+        <ProjectReference Include="..\XIVLauncher.Accounts\XIVLauncher.Accounts.csproj"/>
+        <ProjectReference Include="..\XIVLauncher.Application\XIVLauncher.Application.csproj"/>
+        <ProjectReference Include="..\XIVLauncher.ArgReader\XIVLauncher.ArgReader.csproj"/>
+        <ProjectReference Include="..\XIVLauncher.Core\XIVLauncher.Core.csproj"/>
         <ProjectReference Include="..\XIVLauncher.Dalamud\XIVLauncher.Dalamud.csproj"/>
-        <ProjectReference Include="..\XIVLauncher.GamePatchV3\XIVLauncher.GamePatchV3.csproj"/>
+        <ProjectReference Include="..\XIVLauncher.Game\XIVLauncher.Game.csproj"/>
+        <ProjectReference Include="..\XIVLauncher.GamePatch\XIVLauncher.GamePatch.csproj"/>
         <ProjectReference Include="..\XIVLauncher.Login\XIVLauncher.Login.csproj"/>
+        <ProjectReference Include="..\XIVLauncher.Settings\XIVLauncher.Settings.csproj"/>
     </ItemGroup>
 
     <ItemGroup>
@@ -166,13 +156,13 @@
         </Page>
     </ItemGroup>
 
-    <Target Name="CopyVcdiffShimToOutput" AfterTargets="Build">
+    <Target Name="CopyVCDIFFShimToOutput" AfterTargets="Build">
         <ItemGroup>
-            <VcdiffShimOutput Include="$(MSBuildProjectDirectory)\..\bin\VcdiffShim\**\*"/>
+            <VCDIFFShimOutput Include="$(MSBuildProjectDirectory)\..\bin\VCDIFFShim\**\*"/>
         </ItemGroup>
 
-        <RemoveDir Directories="$(OutDir)VcdiffShim"/>
-        <Copy SourceFiles="@(VcdiffShimOutput)" DestinationFiles="@(VcdiffShimOutput-&gt;'$(OutDir)VcdiffShim\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true"/>
+        <RemoveDir Directories="$(OutDir)VCDIFFShim"/>
+        <Copy SourceFiles="@(VCDIFFShimOutput)" DestinationFiles="@(VCDIFFShimOutput-&gt;'$(OutDir)VCDIFFShim\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true"/>
     </Target>
 
     <Target Name="CopyApkalluCallerToOutput" AfterTargets="Build" Condition="'$(SkipApkalluCaller)' != 'true' and Exists('$(ApkalluCallerOutput)')">
@@ -263,4 +253,7 @@
         <WriteCodeFragment Language="C#" OutputFile="$(CustomAssemblyInfoFile)" AssemblyAttributes="@(AssemblyAttributes)"/>
     </Target>
 
+    <ItemGroup>
+        <InternalsVisibleTo Include="XIVLauncher.Test"/>
+    </ItemGroup>
 </Project>

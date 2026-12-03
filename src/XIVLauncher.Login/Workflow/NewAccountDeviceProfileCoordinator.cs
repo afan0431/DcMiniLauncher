@@ -1,5 +1,5 @@
-using XIVLauncher.Account;
-using XIVLauncher.Common.Game;
+using XIVLauncher.Accounts;
+using XIVLauncher.Game;
 using XIVLauncher.Login.Client;
 using XIVLauncher.Login.Models;
 
@@ -7,13 +7,14 @@ namespace XIVLauncher.Login.Workflow;
 
 internal sealed class NewAccountDeviceProfileCoordinator
 (
-    AccountManager accountManager
+    IAccountService       accountService,
+    IDeviceProfileService deviceProfileService
 )
 {
     public DeviceProfilePreparation? Prepare(LoginWorkflowRequest request, ResolvedLoginState resolvedLoginState)
     {
-        var requiresNewAccountDeviceProfileSetup    = request.RequireDeviceProfileSetupForNewLogin && resolvedLoginState.SavedAccount == null;
-        var shouldRequestTemporaryQuickLoginSession = requiresNewAccountDeviceProfileSetup && resolvedLoginState.RequestedLoginType == LoginType.QRCode;
+        var requiresNewAccountDeviceProfileSetup    = request.RequireDeviceProfileSetupForNewLogin && resolvedLoginState.SavedAccount       == null;
+        var shouldRequestTemporaryQuickLoginSession = requiresNewAccountDeviceProfileSetup         && resolvedLoginState.RequestedLoginType == LoginType.QRCode;
         var loginQuickLoginEnabled                  = resolvedLoginState.QuickLoginEnabled || shouldRequestTemporaryQuickLoginSession;
 
         if (resolvedLoginState.RequestedLoginType == LoginType.QRCode && request.RequireDeviceProfileSetupForQRCodeLogin)
@@ -23,7 +24,7 @@ internal sealed class NewAccountDeviceProfileCoordinator
         {
             // 扫码时登录用户名被清空, 改用界面当前选中的账号决定本次用哪套设备, 免得已设独立设备的号被拿共享设备去扫
             var deviceProfileUsername = resolvedLoginState.RequestedLoginType == LoginType.QRCode ? request.Username : resolvedLoginState.Username;
-            var resolvedDeviceProfile = accountManager.ResolveDeviceProfile(deviceProfileUsername, resolvedLoginState.AccountType);
+            var resolvedDeviceProfile = accountService.ResolveDeviceProfile(deviceProfileUsername, resolvedLoginState.AccountType);
             return new DeviceProfilePreparation
             (
                 resolvedDeviceProfile,
@@ -36,7 +37,6 @@ internal sealed class NewAccountDeviceProfileCoordinator
         var pendingNewAccount = CreatePendingNewAccount
         (
             resolvedLoginState.Username,
-            resolvedLoginState.Username,
             resolvedLoginState.AccountType,
             resolvedLoginState.Area
         );
@@ -46,7 +46,7 @@ internal sealed class NewAccountDeviceProfileCoordinator
             case NewAccountDeviceProfileChoice.UseShared:
                 return new DeviceProfilePreparation
                 (
-                    accountManager.ResolveDeviceProfile(pendingNewAccount),
+                    accountService.ResolveDeviceProfile(pendingNewAccount),
                     pendingNewAccount,
                     true,
                     loginQuickLoginEnabled
@@ -56,7 +56,7 @@ internal sealed class NewAccountDeviceProfileCoordinator
             {
                 var configuredNewAccount = CreateIndependentDeviceProfileDraft(pendingNewAccount);
 
-                if (!request.Interaction.ConfigureTemporaryAccountDeviceProfile(configuredNewAccount, accountManager))
+                if (!request.Interaction.ConfigureTemporaryAccountDeviceProfile(configuredNewAccount, deviceProfileService))
                 {
                     SavePendingNewAccountWithoutSecrets(pendingNewAccount);
                     return null;
@@ -64,7 +64,7 @@ internal sealed class NewAccountDeviceProfileCoordinator
 
                 return new DeviceProfilePreparation
                 (
-                    accountManager.ResolveDeviceProfile(configuredNewAccount),
+                    accountService.ResolveDeviceProfile(configuredNewAccount),
                     configuredNewAccount,
                     true,
                     loginQuickLoginEnabled
@@ -81,7 +81,6 @@ internal sealed class NewAccountDeviceProfileCoordinator
         var pendingNewAccount = CreatePendingNewAccount
         (
             resolvedLoginState.Username,
-            resolvedLoginState.Username,
             resolvedLoginState.AccountType,
             resolvedLoginState.Area
         );
@@ -91,7 +90,7 @@ internal sealed class NewAccountDeviceProfileCoordinator
             case NewAccountDeviceProfileChoice.UseShared:
                 return new DeviceProfilePreparation
                 (
-                    accountManager.ResolveDeviceProfile(pendingNewAccount),
+                    accountService.ResolveDeviceProfile(pendingNewAccount),
                     pendingNewAccount,
                     false,
                     loginQuickLoginEnabled
@@ -101,12 +100,12 @@ internal sealed class NewAccountDeviceProfileCoordinator
             {
                 var configuredNewAccount = CreateIndependentDeviceProfileDraft(pendingNewAccount);
 
-                if (!request.Interaction.ConfigureTemporaryAccountDeviceProfile(configuredNewAccount, accountManager))
+                if (!request.Interaction.ConfigureTemporaryAccountDeviceProfile(configuredNewAccount, deviceProfileService))
                     return null;
 
                 return new DeviceProfilePreparation
                 (
-                    accountManager.ResolveDeviceProfile(configuredNewAccount),
+                    accountService.ResolveDeviceProfile(configuredNewAccount),
                     configuredNewAccount,
                     false,
                     loginQuickLoginEnabled
@@ -118,32 +117,33 @@ internal sealed class NewAccountDeviceProfileCoordinator
         }
     }
 
-    public PostQrDeviceProfileResult? ApplyAfterQrLogin(LoginWorkflowRequest request, DeviceProfilePreparation preparation, ResolvedLoginState resolvedLoginState, LoginResult loginResult)
+    public PostQrDeviceProfileResult? ApplyAfterQrLogin
+        (LoginWorkflowRequest request, DeviceProfilePreparation preparation, ResolvedLoginState resolvedLoginState, LoginResult loginResult)
     {
         // 扫到的是账号库里已有的号: 沿用它自己的设备设置, 不当成新号, 也不改回共享设备
         if (preparation.PendingNewAccount == null                  &&
             resolvedLoginState.RequestedLoginType == LoginType.QRCode &&
             loginResult is { State: LoginState.Ok, OAuthLogin: not null } &&
-            accountManager.FindAccount(loginResult.OAuthLogin.InputUserID, resolvedLoginState.AccountType) is { } existingAccount)
-            return new PostQrDeviceProfileResult(loginResult, accountManager.ResolveDeviceProfile(existingAccount), existingAccount);
+            accountService.FindAccount(loginResult.OAuthLogin.InputUserID, resolvedLoginState.AccountType) is { } existingAccount)
+            return new PostQrDeviceProfileResult(loginResult, accountService.ResolveDeviceProfile(existingAccount), existingAccount);
 
         if (!preparation.RequiresNewAccountDeviceProfileSetup || resolvedLoginState.RequestedLoginType != LoginType.QRCode || loginResult.State != LoginState.Ok || loginResult.OAuthLogin == null)
             return new PostQrDeviceProfileResult(loginResult, preparation.ResolvedDeviceProfile, preparation.PendingNewAccount);
 
         var oAuthLogin = loginResult.OAuthLogin;
-        var pendingNewAccount = preparation.PendingNewAccount
-                                ?? CreatePendingNewAccount(oAuthLogin.InputUserID, oAuthLogin.SndaID, resolvedLoginState.AccountType, resolvedLoginState.Area);
+        var pendingNewAccount = preparation.PendingNewAccount ??
+                                CreatePendingNewAccount(oAuthLogin.InputUserID, resolvedLoginState.AccountType, resolvedLoginState.Area);
 
         switch (request.Interaction.PromptNewAccountDeviceProfileChoice())
         {
             case NewAccountDeviceProfileChoice.UseShared:
-                return new PostQrDeviceProfileResult(loginResult, accountManager.ResolveDeviceProfile(pendingNewAccount), pendingNewAccount);
+                return new PostQrDeviceProfileResult(loginResult, accountService.ResolveDeviceProfile(pendingNewAccount), pendingNewAccount);
 
             case NewAccountDeviceProfileChoice.ConfigurePerAccount:
             {
                 var configuredNewAccount = CreateIndependentDeviceProfileDraft(pendingNewAccount);
 
-                if (!request.Interaction.ConfigureTemporaryAccountDeviceProfile(configuredNewAccount, accountManager))
+                if (!request.Interaction.ConfigureTemporaryAccountDeviceProfile(configuredNewAccount, deviceProfileService))
                 {
                     SavePendingNewAccountWithoutSecrets(pendingNewAccount);
                     return null;
@@ -155,7 +155,7 @@ internal sealed class NewAccountDeviceProfileCoordinator
                     return null;
                 }
 
-                return new PostQrDeviceProfileResult(loginResult, accountManager.ResolveDeviceProfile(configuredNewAccount), configuredNewAccount);
+                return new PostQrDeviceProfileResult(loginResult, accountService.ResolveDeviceProfile(configuredNewAccount), configuredNewAccount);
             }
 
             default:
@@ -163,17 +163,17 @@ internal sealed class NewAccountDeviceProfileCoordinator
         }
     }
 
-    private static XIVAccount CreatePendingNewAccount(string loginAccount, string sndaId, XIVAccountType accountType, LoginArea area) =>
+    private static XIVAccount CreatePendingNewAccount(string loginAccount, XIVAccountType accountType, LoginArea area) =>
         new()
         {
             SdoLoginAccount             = loginAccount,
             WeGameLoginAccount          = loginAccount,
             AccountType                 = accountType,
             AreaName                    = area.AreaName,
-            DeviceProfilePresetId       = string.Empty,
+            DeviceProfilePresetID       = string.Empty,
             DeviceProfileDynamicEnabled = false,
             IsDeviceProfileRotation     = true,
-            DeviceProfileRotationDays   = AccountManager.DEFAULT_DEVICE_PROFILE_ROTATION_DAYS
+            DeviceProfileRotationDays   = AccountService.DEFAULT_DEVICE_PROFILE_ROTATION_DAYS
         };
 
     private static XIVAccount CreateIndependentDeviceProfileDraft(XIVAccount account) =>
@@ -184,11 +184,11 @@ internal sealed class NewAccountDeviceProfileCoordinator
             AccountType                        = account.AccountType,
             AreaName                           = account.AreaName,
             UserDefinedName                    = account.UserDefinedName,
-            DeviceProfilePresetId              = account.DeviceProfilePresetId,
+            DeviceProfilePresetID              = account.DeviceProfilePresetID,
             DeviceProfileDynamicEnabled        = true,
             IsDeviceProfileRotation            = account.IsDeviceProfileRotation,
             DeviceProfileRotationDays          = account.DeviceProfileRotationDays,
-            DeviceProfileLastGeneratedUtcTicks = account.DeviceProfileLastGeneratedUtcTicks
+            DeviceProfileLastGeneratedUTCTicks = account.DeviceProfileLastGeneratedUTCTicks
         };
 
     private void SavePendingNewAccountWithoutSecrets(XIVAccount account)
@@ -198,9 +198,9 @@ internal sealed class NewAccountDeviceProfileCoordinator
         account.WeGameQuickLoginSecret = null;
         account.SdoPassword            = string.Empty;
         account.GenerateID();
-        accountManager.AddAccount(account);
-        accountManager.CurrentAccount = account;
-        accountManager.Save();
+        accountService.AddAccount(account);
+        accountService.CurrentAccount = account;
+        accountService.Save();
     }
 }
 

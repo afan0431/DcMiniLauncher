@@ -1,9 +1,10 @@
 using System.Diagnostics;
 using System.Globalization;
 using Serilog;
-using XIVLauncher.Account;
-using XIVLauncher.Common.Game;
+using XIVLauncher.Accounts;
+using XIVLauncher.Game;
 using XIVLauncher.Login.WeGame;
+using XIVLauncher;
 
 namespace XIVLauncher.CatHost;
 
@@ -423,7 +424,7 @@ public sealed class CatWeGameLoginCapture(ICatWeGameLoginEnvironment environment
 
         redactor.RegisterSecret(captured.Token);
 
-        var userId    = captured.UserId?.Trim();
+        var userId    = captured.UserID?.Trim();
         var requested = request.AccountName.Trim();
 
         if (string.IsNullOrEmpty(userId) || string.IsNullOrWhiteSpace(captured.Token))
@@ -713,7 +714,7 @@ public sealed class CatWeGameLoginRealEnvironment(Func<string?> gameRoot) : ICat
 
     /// <inheritdoc />
     public Task<WeGameCaptureResult> CaptureAsync(string sdologinDir, Action beforeLaunch, Action afterLaunch, CancellationToken cancellationToken) =>
-        new WeGameLoginCapturer().CaptureAsync(sdologinDir, cancellationToken, new LogProgress(), beforeLaunch, afterLaunch);
+        new WeGameLoginCapturer(AppRuntime.Paths).CaptureAsync(sdologinDir, cancellationToken, new LogProgress(), beforeLaunch, afterLaunch);
 
     private sealed class LogProgress : IProgress<string>
     {
@@ -725,7 +726,7 @@ public sealed class CatWeGameLoginRealEnvironment(Func<string?> gameRoot) : ICat
 /// <summary>
 ///     账号库里的 WeGame 行。读写都只针对单独一行, 不动当前账号选择、设备设置和别的行。
 /// </summary>
-public sealed class CatWeGameAccountStore(AccountManager accountManager) : ICatWeGameAccountStore
+public sealed class CatWeGameAccountStore(CatAccounts accountManager) : ICatWeGameAccountStore
 {
     private readonly Dictionary<string, string?> lastSecrets = new(StringComparer.Ordinal);
 
@@ -816,7 +817,7 @@ public sealed class CatWeGameAccountStore(AccountManager accountManager) : ICatW
                 SortOrder          = accountManager.ReadStoredAccounts().Count
             };
 
-            AccountManager.ApplyResolvedDeviceProfile(account, accountManager.ResolveDeviceProfile(userId, XIVAccountType.WeGame));
+            AccountService.ApplyResolvedDeviceProfile(account, accountManager.ResolveDeviceProfile(userId, XIVAccountType.WeGame));
             account.GenerateID();
             accounts.Add(account);
         }

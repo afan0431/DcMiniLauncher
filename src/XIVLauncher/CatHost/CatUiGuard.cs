@@ -4,8 +4,8 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Serilog;
-using XIVLauncher.Account.Cred;
-using XIVLauncher.Common.Constant;
+using XIVLauncher.Accounts.Cred;
+using XIVLauncher.Core.Constants;
 using XIVLauncher.InGame;
 using XIVLauncher.Minion;
 
@@ -80,12 +80,12 @@ public sealed class CatUiGuard : ICatRpcHandler
     /// </summary>
     public static CatUiGuard Current { get; } = new
     (
-        () => Path.Combine(Paths.RoamingPath, DESCRIPTOR_FOLDER_NAME),
+        () => Path.Combine(AppRuntime.Paths.RoamingPath, DESCRIPTOR_FOLDER_NAME),
         // Windows Hello 加密的账号库不能交接, 凭证也不存（免得为加密弹出验证）
-        text => App.AccountManager.CurrentCredType == CredType.WindowsHello
+        text => AppRuntime.Accounts!.CurrentCredType == CredType.WindowsHello
                     ? Task.FromResult<string?>(null)
-                    : GameRecordWriter.EncryptOrNullAsync(App.AccountManager, text),
-        () => App.AccountManager.CurrentCredType,
+                    : GameRecordWriter.EncryptOrNullAsync(AppRuntime.Accounts!, text),
+        () => AppRuntime.Accounts!.CurrentCredType,
         ExitProcess
     );
 

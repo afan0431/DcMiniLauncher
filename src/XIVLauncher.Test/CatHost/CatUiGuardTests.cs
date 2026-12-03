@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using XIVLauncher.Account.Cred;
+using XIVLauncher.Accounts.Cred;
 using XIVLauncher.CatHost;
 using XIVLauncher.InGame;
 using XIVLauncher.Minion;

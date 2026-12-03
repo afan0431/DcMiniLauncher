@@ -1,8 +1,8 @@
 using System.Text.Json;
 using Serilog;
-using XIVLauncher.Account;
-using XIVLauncher.Account.DeviceProfiles;
-using XIVLauncher.Common.Game;
+using XIVLauncher.Accounts;
+using XIVLauncher.Accounts.DeviceProfiles;
+using XIVLauncher.Game;
 using XIVLauncher.Login.Channels;
 using XIVLauncher.Login.Client;
 using XIVLauncher.Login.Exceptions;
@@ -13,12 +13,15 @@ namespace XIVLauncher.Login.Workflow;
 
 public sealed class LoginWorkflowService
 (
-    AccountManager                 accountManager,
+    IAccountService                accountService,
+    ICredentialService             credentialService,
+    IDeviceProfileService          deviceProfileService,
+    ILoginClient                   loginClient,
     IWeGameTokenCaptureCoordinator weGameTokenCaptureCoordinator
 )
 {
-    private readonly SavedAccountLoginResolver          savedAccountLoginResolver          = new(accountManager, weGameTokenCaptureCoordinator);
-    private readonly NewAccountDeviceProfileCoordinator newAccountDeviceProfileCoordinator = new(accountManager);
+    private readonly SavedAccountLoginResolver          savedAccountLoginResolver          = new(accountService, credentialService, weGameTokenCaptureCoordinator);
+    private readonly NewAccountDeviceProfileCoordinator newAccountDeviceProfileCoordinator = new(accountService, deviceProfileService);
 
     public async Task<LoginWorkflowResult?> ExecuteAsync
     (
@@ -60,7 +63,7 @@ public sealed class LoginWorkflowService
                                      })
         {
             resolvedLoginState.SavedAccount.WeGameQuickLoginSecret = null;
-            accountManager.Save(resolvedLoginState.SavedAccount);
+            accountService.Save(resolvedLoginState.SavedAccount);
             throw;
         }
 
@@ -75,7 +78,7 @@ public sealed class LoginWorkflowService
         deviceProfileSnapshot = resolvedDeviceProfile.Snapshot;
 
         // 扫到已有账号且扫码时用的设备不是它自己的: 有快速登录密钥就用它自己的设备重登一次, 让会话和密钥落在正确的设备上
-        var isExistingAccount = pendingNewAccount != null && accountManager.Accounts.Contains(pendingNewAccount);
+        var isExistingAccount = pendingNewAccount != null && accountService.Accounts.Contains(pendingNewAccount);
         var isExistingAccountOnOtherDevice = isExistingAccount                                                       &&
                                              resolvedLoginState.RequestedLoginType == LoginType.QRCode                &&
                                              loginResult is { State: LoginState.Ok, OAuthLogin.QuickLoginSecret.Length: > 0 } &&
@@ -110,7 +113,7 @@ public sealed class LoginWorkflowService
 
         if (loginResult.State == LoginState.Ok)
         {
-            var existedBefore = accountManager.FindAccount(loginResult.OAuthLogin?.InputUserID, resolvedLoginState.AccountType) != null;
+            var existedBefore = accountService.FindAccount(loginResult.OAuthLogin?.InputUserID, resolvedLoginState.AccountType) != null;
 
             var accountToSave = await SaveAccountAsync(resolvedLoginState, resolvedDeviceProfile, pendingNewAccount, loginResult, deviceProfileSnapshot);
 
@@ -129,7 +132,7 @@ public sealed class LoginWorkflowService
         };
     }
 
-    private static Task<LoginResult> LoginAsync
+    private Task<LoginResult> LoginAsync
     (
         LoginWorkflowRequest  request,
         LoginType             type,
@@ -139,7 +142,7 @@ public sealed class LoginWorkflowService
         bool                  quickLoginEnabled,
         DeviceProfileSnapshot deviceProfile
     ) =>
-        LoginClient.LoginWithFallback
+        loginClient.LoginWithFallback
         (
             type,
             fallbackLoginType,
@@ -194,34 +197,34 @@ public sealed class LoginWorkflowService
             AccountType                        = resolvedLoginState.AccountType,
             AreaName                           = resolvedLoginState.Area.AreaName,
             UserDefinedName                    = deviceProfileAccount?.UserDefinedName                    ?? null!,
-            DeviceProfilePresetId              = deviceProfileAccount?.DeviceProfilePresetId              ?? string.Empty,
+            DeviceProfilePresetID              = deviceProfileAccount?.DeviceProfilePresetID              ?? string.Empty,
             DeviceProfileDynamicEnabled        = deviceProfileAccount?.DeviceProfileDynamicEnabled        ?? false,
             IsDeviceProfileRotation            = deviceProfileAccount?.IsDeviceProfileRotation            ?? true,
-            DeviceProfileRotationDays          = deviceProfileAccount?.DeviceProfileRotationDays          ?? AccountManager.DEFAULT_DEVICE_PROFILE_ROTATION_DAYS,
-            DeviceProfileLastGeneratedUtcTicks = deviceProfileAccount?.DeviceProfileLastGeneratedUtcTicks ?? 0
+            DeviceProfileRotationDays          = deviceProfileAccount?.DeviceProfileRotationDays          ?? AccountService.DEFAULT_DEVICE_PROFILE_ROTATION_DAYS,
+            DeviceProfileLastGeneratedUTCTicks = deviceProfileAccount?.DeviceProfileLastGeneratedUTCTicks ?? 0
         };
 
-        AccountManager.ApplyResolvedDeviceProfile(accountToSave, resolvedDeviceProfile);
+        AccountService.ApplyResolvedDeviceProfile(accountToSave, resolvedDeviceProfile);
 
         if (resolvedLoginState.QuickLoginEnabled && accountToSave.AccountType == XIVAccountType.Sdo)
         {
             if (!string.IsNullOrEmpty(oAuthLogin.QuickLoginSecret))
-                accountToSave.SdoQuickLoginSecret = await accountManager.Encrypt(oAuthLogin.QuickLoginSecret) ?? string.Empty;
+                accountToSave.SdoQuickLoginSecret = await credentialService.Encrypt(oAuthLogin.QuickLoginSecret) ?? string.Empty;
 
             if (resolvedLoginState.FinalLoginType == LoginType.Static)
-                accountToSave.SdoPassword = await accountManager.Encrypt(resolvedLoginState.Secret) ?? string.Empty;
+                accountToSave.SdoPassword = await credentialService.Encrypt(resolvedLoginState.Secret) ?? string.Empty;
         }
 
         if (resolvedLoginState.FinalLoginType == LoginType.WeGame)
         {
-            accountToSave.WeGameQuickLoginSecret = await accountManager.Encrypt(resolvedLoginState.Secret);
+            accountToSave.WeGameQuickLoginSecret = await credentialService.Encrypt(resolvedLoginState.Secret);
             Log.Information("[LoginWorkflow] WeGame 令牌已保存, 账号={Account}", accountToSave.WeGameLoginAccount);
         }
 
         accountToSave.GenerateID();
 
         if (accountToSave.QuickLoginEnabled &&
-            oAuthLogin is { TGT: { Length: > 0 } tgt, Guid: { Length: > 0 } guid })
+            oAuthLogin is { TGT: { Length: > 0 } tgt, GUID: { Length: > 0 } guid })
         {
             var session = new SavedLoginSession
             {
@@ -231,13 +234,13 @@ public sealed class LoginWorkflowService
                 GUID          = guid,
                 DeviceProfile = deviceProfileSnapshot
             };
-            accountToSave.LoginSessionSecret = await accountManager.Encrypt(JsonSerializer.Serialize(session));
+            accountToSave.LoginSessionSecret = await credentialService.Encrypt(JsonSerializer.Serialize(session));
         }
 
-        accountManager.AddAccount(accountToSave);
-        accountManager.CurrentAccount = accountToSave;
-        accountManager.Save();
-        await accountManager.CredProvider.ClearCache();
+        accountService.AddAccount(accountToSave);
+        accountService.CurrentAccount = accountToSave;
+        accountService.Save();
+        await credentialService.CredProvider.ClearCache();
         return accountToSave;
     }
 
@@ -246,19 +249,19 @@ public sealed class LoginWorkflowService
         LoginWorkflowRequest request
     )
     {
-        var account = accountManager.FindAccount(request.Username, request.LoginType.ToAccountType());
+        var account = accountService.FindAccount(request.Username, request.LoginType.ToAccountType());
         if (account is not { QuickLoginEnabled: true, LoginSessionSecret.Length: > 0 } ||
-            accountManager.HasUnavailableSecrets(account))
+            credentialService.HasUnavailableSecrets(account))
             return null;
 
         try
         {
-            var json = await accountManager.Decrypt(account.LoginSessionSecret);
+            var json = await credentialService.Decrypt(account.LoginSessionSecret);
             if (string.IsNullOrWhiteSpace(json))
                 return null;
 
             var session       = JsonSerializer.Deserialize<SavedLoginSession>(json);
-            var deviceProfile = accountManager.ResolveDeviceProfile(account).Snapshot;
+            var deviceProfile = accountService.ResolveDeviceProfile(account).Snapshot;
 
             if (session == null                                                         ||
                 !string.Equals(session.AccountID, account.ID, StringComparison.Ordinal) ||
@@ -268,14 +271,14 @@ public sealed class LoginWorkflowService
                 !deviceProfile.Equals(session.DeviceProfile))
             {
                 account.LoginSessionSecret = null;
-                accountManager.Save(account);
+                accountService.Save(account);
                 return null;
             }
 
             var cancellationToken = request.LoginCancellationTokenSource.Token;
             cancellationToken.ThrowIfCancellationRequested();
             var context = new LoginChannelContext(deviceProfile);
-            var response = await context.GetJsonAsync
+            var response = await context.GetJSONAsync
                            (
                                "fastLogin.json",
                                [$"tgt={Uri.EscapeDataString(session.TGT)}", $"guid={Uri.EscapeDataString(session.GUID)}"],
@@ -290,13 +293,13 @@ public sealed class LoginWorkflowService
                 string.IsNullOrWhiteSpace(response.Data.Tgt))
             {
                 account.LoginSessionSecret = null;
-                accountManager.Save(account);
+                accountService.Save(account);
                 return null;
             }
 
             session                    = session with { TGT = response.Data.Tgt };
-            account.LoginSessionSecret = await accountManager.Encrypt(JsonSerializer.Serialize(session));
-            accountManager.Save(account);
+            account.LoginSessionSecret = await credentialService.Encrypt(JsonSerializer.Serialize(session));
+            accountService.Save(account);
 
             var loginResult = LoginChannelContext.BuildOkLoginResult
             (
@@ -320,12 +323,12 @@ public sealed class LoginWorkflowService
         catch (Exception ex) when (ex is LoginException or JsonException)
         {
             account.LoginSessionSecret = null;
-            accountManager.Save(account);
+            accountService.Save(account);
             throw;
         }
         finally
         {
-            await accountManager.CredProvider.ClearCache();
+            await credentialService.CredProvider.ClearCache();
         }
     }
 }

@@ -1,4 +1,4 @@
-// 移植自 goatcorp/FFXIVQuickLauncher（GPL-3.0）提交 a6f33a9: src/XIVLauncher.Common/Dalamud/DalamudVersionInfo.cs
+// 移植自 goatcorp/FFXIVQuickLauncher（GPL-3.0）提交 a6f33a9: src/XIVLauncher.Core/Dalamud/DalamudVersionInfo.cs
 
 using Newtonsoft.Json;
 

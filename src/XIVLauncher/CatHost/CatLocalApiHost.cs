@@ -1,5 +1,5 @@
 using Serilog;
-using XIVLauncher.Common.Util;
+using XIVLauncher.Core.Utilities;
 using XIVLauncher.InGame;
 
 namespace XIVLauncher.CatHost;

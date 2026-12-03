@@ -71,7 +71,7 @@ public sealed class CatSimulatedGameRunnerTests
         var reporter = new RecordingReporter();
         var run = runner.RunAsync
         (
-            new CatLaunchRequest("op", "acc", false, null, Platform: XIVLauncher.Common.Game.XIVAccountType.WeGame),
+            new CatLaunchRequest("op", "acc", false, null, Platform: XIVLauncher.Game.XIVAccountType.WeGame),
             reporter,
             CancellationToken.None
         );
@@ -91,7 +91,7 @@ public sealed class CatSimulatedGameRunnerTests
         var reporter = new RecordingReporter();
         var run = runner.RunAsync
         (
-            new CatLaunchRequest("op", "acc", false, null, Platform: XIVLauncher.Common.Game.XIVAccountType.WeGame, WeGameLogin: true),
+            new CatLaunchRequest("op", "acc", false, null, Platform: XIVLauncher.Game.XIVAccountType.WeGame, WeGameLogin: true),
             reporter,
             CancellationToken.None
         );
@@ -122,7 +122,7 @@ public sealed class CatSimulatedGameRunnerTests
                                            "123456",
                                            true,
                                            null,
-                                           Platform: XIVLauncher.Common.Game.XIVAccountType.WeGame,
+                                           Platform: XIVLauncher.Game.XIVAccountType.WeGame,
                                            WeGameToken: new CatSecret("handed-off-token-1"),
                                            WeGameAccountId: "76561197988926417",
                                            AuthOnly: true
@@ -144,7 +144,7 @@ public sealed class CatSimulatedGameRunnerTests
 
         var exitCode = await runner.RunAsync
                                    (
-                                       new CatLaunchRequest("op", "123456", false, null, Platform: XIVLauncher.Common.Game.XIVAccountType.WeGame, WeGameLogin: true, AuthOnly: true),
+                                       new CatLaunchRequest("op", "123456", false, null, Platform: XIVLauncher.Game.XIVAccountType.WeGame, WeGameLogin: true, AuthOnly: true),
                                        reporter,
                                        CancellationToken.None
                                    )
@@ -168,7 +168,7 @@ public sealed class CatSimulatedGameRunnerTests
 
         var exitCode = await runner.RunAsync
                                    (
-                                       new CatLaunchRequest("op", account, false, null, Platform: XIVLauncher.Common.Game.XIVAccountType.WeGame, AuthOnly: true),
+                                       new CatLaunchRequest("op", account, false, null, Platform: XIVLauncher.Game.XIVAccountType.WeGame, AuthOnly: true),
                                        reporter,
                                        CancellationToken.None
                                    )
@@ -185,7 +185,7 @@ public sealed class CatSimulatedGameRunnerTests
         var reporter = new RecordingReporter();
         var run = waiting.RunAsync
         (
-            new CatLaunchRequest("op", "acc", false, null, Platform: XIVLauncher.Common.Game.XIVAccountType.WeGame, WeGameLogin: true),
+            new CatLaunchRequest("op", "acc", false, null, Platform: XIVLauncher.Game.XIVAccountType.WeGame, WeGameLogin: true),
             reporter,
             CancellationToken.None
         );
@@ -317,7 +317,7 @@ public sealed class CatSimulatedGameRunnerTests
         var reporter = new RecordingReporter();
         var run = runner.RunAsync
         (
-            new CatLaunchRequest("op", "sms:acc", false, null, Platform: XIVLauncher.Common.Game.XIVAccountType.WeGame, WeGameLogin: true),
+            new CatLaunchRequest("op", "sms:acc", false, null, Platform: XIVLauncher.Game.XIVAccountType.WeGame, WeGameLogin: true),
             reporter,
             CancellationToken.None
         );
@@ -345,7 +345,7 @@ public sealed class CatSimulatedGameRunnerTests
             QqConfirmDelay   = TimeSpan.FromMilliseconds(50)
         };
         var reporter = new RecordingReporter();
-        var request  = new CatLaunchRequest("op", CatSimulatedGameRunner.IMAGE_SELECT_PREFIX + "acc", false, null, Platform: XIVLauncher.Common.Game.XIVAccountType.WeGame, WeGameLogin: true);
+        var request  = new CatLaunchRequest("op", CatSimulatedGameRunner.IMAGE_SELECT_PREFIX + "acc", false, null, Platform: XIVLauncher.Game.XIVAccountType.WeGame, WeGameLogin: true);
         var run      = simulated.RunAsync(request, reporter, CancellationToken.None);
 
         Assert.Equal(CatCodes.NOT_RUNNING, simulated.AnswerWeGameImageSelect("i-1", [0, 3], false).Code);
@@ -429,7 +429,7 @@ public sealed class CatSimulatedGameRunnerTests
     }
 
     private static CatLaunchRequest WeGameScanRequest(string account, CatWeGameScan scan) =>
-        new("op", account, false, null, Platform: XIVLauncher.Common.Game.XIVAccountType.WeGame, WeGameLogin: true, WeGameScan: scan);
+        new("op", account, false, null, Platform: XIVLauncher.Game.XIVAccountType.WeGame, WeGameLogin: true, WeGameScan: scan);
 
     [Fact]
     public async Task Run_International_EmitsSameEventsAsShengqu_AndNeverPrintsPassword()

@@ -6,7 +6,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using Serilog;
-using XIVLauncher.Common.Constant;
+using XIVLauncher.Core.Constants;
 using XIVLauncher.Windows.ViewModel;
 
 namespace XIVLauncher.Windows;
@@ -95,19 +95,8 @@ public partial class SettingsWindow
     private void SharedDeviceProfileButton_Click(object sender, RoutedEventArgs e) =>
         ViewModel.OpenSharedDeviceProfile();
 
-    private void FirstTimeSetupButton_Click(object sender, RoutedEventArgs e)
-    {
-        var setupWindow = new FirstTimeSetup
-        {
-            Owner                 = this,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-        };
-
-        setupWindow.ShowDialog();
-
-        if (setupWindow.WasCompleted)
-            ViewModel.ReloadFromSettings();
-    }
+    private void FirstTimeSetupButton_Click(object sender, RoutedEventArgs e) =>
+        ViewModel.OpenFirstTimeSetup();
 
     private static T? FindAncestor<T>(DependencyObject? current) where T : DependencyObject
     {

@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Threading.Channels;
 using Serilog;
-using XIVLauncher.Common.Game;
+using XIVLauncher.Game;
 using XIVLauncher.Minion;
 
 namespace XIVLauncher.CatHost;

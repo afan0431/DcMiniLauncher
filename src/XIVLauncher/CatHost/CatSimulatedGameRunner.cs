@@ -675,7 +675,7 @@ public sealed class CatSimulatedGameRunner : ICatGameRunner
         {
             for (var attempt = 1; attempt <= 3 && localListener == null; attempt++)
             {
-                var listener = new CatLocalListener(Common.Util.APIHelper.GetAvailablePort(), jobs);
+                var listener = new CatLocalListener(XIVLauncher.Core.Utilities.APIHelper.GetAvailablePort(), jobs);
 
                 if (await listener.StartAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false))
                     localListener = listener;

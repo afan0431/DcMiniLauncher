@@ -1,9 +1,10 @@
 using System.IO;
 using System.Net.Http;
-using XIVLauncher.Account;
-using XIVLauncher.Account.Cred;
+using XIVLauncher.Accounts;
+using XIVLauncher.Accounts.Cred;
 using XIVLauncher.CatHost;
-using XIVLauncher.Common.Game;
+using XIVLauncher.Core;
+using XIVLauncher.Game;
 using XIVLauncher.Login.Exceptions;
 using XIVLauncher.Login.WeGame;
 using XIVLauncher.Test.International;
@@ -1035,18 +1036,18 @@ public sealed class CatWeGameLoginCaptureTests
         private TempLibrary() =>
             Directory.CreateDirectory(roamingPath);
 
-        public AccountManager Manager { get; private set; } = null!;
+        public CatAccounts Manager { get; private set; } = null!;
 
         public static async Task<TempLibrary> CreateAsync()
         {
             var library = new TempLibrary();
-            library.Manager = new AccountManager(new SettingsStore(), library.roamingPath);
+            library.Manager = CatAccounts.Open(new SettingsStore(), AppPaths.Create(library.roamingPath));
             Assert.True((await library.Manager.ChangeCredTypeAsync(CredType.NoEncryption)).Succeeded);
             return library;
         }
 
-        public AccountManager Reopen() =>
-            new(new SettingsStore(), roamingPath);
+        public CatAccounts Reopen() =>
+            CatAccounts.Open(new SettingsStore(), AppPaths.Create(roamingPath));
 
         public void Dispose()
         {

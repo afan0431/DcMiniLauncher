@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using XIVLauncher.Common.Game;
+using XIVLauncher.Game;
 using Xunit;
 
 namespace XIVLauncher.Test.Common;

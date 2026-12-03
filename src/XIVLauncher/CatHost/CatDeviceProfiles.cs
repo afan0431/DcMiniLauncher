@@ -1,5 +1,5 @@
-using XIVLauncher.Account;
-using XIVLauncher.Account.DeviceProfiles;
+using XIVLauncher.Accounts;
+using XIVLauncher.Accounts.DeviceProfiles;
 
 namespace XIVLauncher.CatHost;
 
@@ -14,23 +14,23 @@ public static class CatDeviceProfiles
     /// <param name="accountManager">账号库</param>
     /// <param name="account">账号</param>
     /// <param name="isPerAccount">是否为账号独立设备</param>
-    public static DeviceProfileSnapshot? Resolve(AccountManager accountManager, XIVAccount account, out bool isPerAccount)
+    public static DeviceProfileSnapshot? Resolve(CatAccounts accountManager, XIVAccount account, out bool isPerAccount)
     {
         isPerAccount = account.DeviceProfileDynamicEnabled;
 
         if (!account.DeviceProfileDynamicEnabled)
             return accountManager.GetSharedDeviceProfilePreset().ToSnapshot();
 
-        if (accountManager.FindDeviceProfilePreset(account.DeviceProfilePresetId) is { } preset)
+        if (accountManager.FindDeviceProfilePreset(account.DeviceProfilePresetID) is { } preset)
             return preset.ToSnapshot();
 
-        if (!string.IsNullOrWhiteSpace(account.DeviceProfileDeviceId)   &&
+        if (!string.IsNullOrWhiteSpace(account.DeviceProfileDeviceID)   &&
             !string.IsNullOrWhiteSpace(account.DeviceProfileMacAddress) &&
             !string.IsNullOrWhiteSpace(account.DeviceProfileHostName))
         {
             return new DeviceProfileSnapshot
             {
-                DeviceId   = account.DeviceProfileDeviceId,
+                DeviceID   = account.DeviceProfileDeviceID,
                 MacAddress = account.DeviceProfileMacAddress,
                 HostName   = account.DeviceProfileHostName
             };

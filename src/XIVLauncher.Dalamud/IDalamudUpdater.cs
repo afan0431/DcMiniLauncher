@@ -22,7 +22,7 @@ public interface IDalamudUpdater
     DirectoryInfo? AssetDirectory { get; }
 
     /// <summary>等本次更新结束</summary>
-    void WaitForCompletion();
+    Task WaitForCompletionAsync();
 
     /// <summary>显示「正在更新」</summary>
     void ShowLoading();

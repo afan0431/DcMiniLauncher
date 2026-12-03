@@ -3,17 +3,17 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using Serilog;
-using XIVLauncher.Account;
-using XIVLauncher.Account.Cred;
-using XIVLauncher.Account.DeviceProfiles;
-using XIVLauncher.Common;
-using XIVLauncher.Common.Game;
-using XIVLauncher.Common.Game.Exceptions;
-using XIVLauncher.Common.Util;
-using XIVLauncher.CompanionApp;
+using XIVLauncher.Accounts;
+using XIVLauncher.Accounts.Cred;
+using XIVLauncher.Accounts.DeviceProfiles;
+using XIVLauncher.Core;
+using XIVLauncher.Game;
+using XIVLauncher.Game.Exceptions;
+using XIVLauncher.Core.Utilities;
+using XIVLauncher.Game.CompanionApp;
 using XIVLauncher.Dalamud;
-using XIVLauncher.GamePatchV3.Update;
-using XIVLauncher.GamePatchV3.Update.Models;
+using XIVLauncher.GamePatch.Update;
+using XIVLauncher.GamePatch.Update.Models;
 using XIVLauncher.InGame;
 using XIVLauncher.Login.Channels;
 using XIVLauncher.Login.Client;
@@ -22,6 +22,7 @@ using XIVLauncher.Login.Models;
 using XIVLauncher.Minion;
 using XIVLauncher.Support;
 using XIVLauncher.Windows.ViewModel.Main.Services;
+using XIVLauncher.Application.GameLaunch;
 
 namespace XIVLauncher.CatHost;
 
@@ -59,8 +60,12 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     /// <summary>等 Dalamud.dll 出现在游戏进程里的上限</summary>
     private static readonly TimeSpan DalamudInjectTimeout = TimeSpan.FromMinutes(1);
 
-    private readonly Launcher            launcher            = new();
-    private readonly CompanionAppService companionAppService = new();
+    private readonly GameLauncher            launcher            = new();
+    private static readonly LoginClient SharedLoginClient = new();
+
+    private CompanionAppCoordinator? companionApps;
+
+    private CompanionAppCoordinator companionAppService => companionApps ??= new(AppRuntime.SettingsStore!);
     private readonly SemaphoreSlim       quickKeyLock        = new(1, 1);
     private readonly object              cleanupLock         = new();
     private readonly HashSet<int>        cleanedPids         = [];
@@ -69,7 +74,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     private readonly CancellationTokenSource closeCts        = new();
 
     private CatLaunchRequest       request        = null!;
-    private AccountManager         accountManager = null!;
+    private CatAccounts         accountManager = null!;
     private XIVAccount             account        = null!;
     private DirectoryInfo          gamePath       = null!;
     private DeviceProfileSnapshot  device         = null!;
@@ -295,7 +300,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
             throw new CatLaunchException(CatCodes.LAUNCH_FAILED, $"DcMiniLauncher 初始化失败: {ex.Message}");
         }
 
-        accountManager = App.AccountManager;
+        accountManager = AppRuntime.Accounts!;
 
         // 被强杀的守护进程留下的记录、临时文件、锁文件
         GameRecords.PruneStale();
@@ -308,7 +313,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
 
         accountManager.RefreshFromDatabase(account);
 
-        gamePath = App.Settings.GetGamePath(request.Platform) is { Exists: true } path
+        gamePath = AppRuntime.Settings!.Game.GetGamePath(request.Platform) is { Exists: true } path
                        ? path
                        : throw new CatLaunchException(CatCodes.INVALID_GAME_PATH, "DcMiniLauncher 设置里的游戏目录无效");
 
@@ -330,7 +335,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         // 崩溃重开换票据用的凭证: 先用记录里的 TGT/guid（不算登录）, 过期了再用快速登录凭证 / WeGame 令牌
         var tgt   = await DecryptOrNullAsync(record.Tgt).ConfigureAwait(false);
         var guid  = await DecryptOrNullAsync(record.Guid).ConfigureAwait(false);
-        var oauth = new OAuthLoginResult { SndaID = record.SndaId ?? string.Empty, TGT = tgt, Guid = guid, DeviceProfile = device };
+        var oauth = new OAuthLoginResult { SndaID = record.SndaId ?? string.Empty, TGT = tgt, GUID = guid, DeviceProfile = device };
 
         if (request.IsWeGame)
             weGameToken = await DecryptOrNullAsync(accountManager.HasUnavailableSecrets(account) ? null : account.WeGameQuickLoginSecret).ConfigureAwait(false);
@@ -673,7 +678,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
                               {
                                   OperationId = request.OperationId,
                                   Tgt = await EncryptOrNullAsync(oauth?.TGT).ConfigureAwait(false) ?? record.Tgt,
-                                  Guid = await EncryptOrNullAsync(oauth?.Guid).ConfigureAwait(false) ?? record.Guid,
+                                  Guid = await EncryptOrNullAsync(oauth?.GUID).ConfigureAwait(false) ?? record.Guid,
                                   MinionClientDir = clientDirs.CurrentPath ?? record.MinionClientDir,
                                   CatJob = jobRecords.CurrentOr(record.CatJob),
                                   UpdatedAt = DateTimeOffset.UtcNow
@@ -799,7 +804,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
             throw new CatLaunchException(CatCodes.LAUNCH_FAILED, $"DcMiniLauncher 初始化失败: {ex.Message}");
         }
 
-        accountManager = App.AccountManager;
+        accountManager = AppRuntime.Accounts!;
 
         // 被强杀的守护进程留下的记录、临时文件、锁文件
         GameRecords.PruneStale();
@@ -827,7 +832,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         // 只登录不起游戏: 不看游戏目录和补丁, 也不挂 Minion（拉起 WeGame 用的 sdologin 目录在就地登录时另外检查）
         if (!request.AuthOnly)
         {
-            gamePath = App.Settings.GetGamePath(request.Platform) is { Exists: true } path
+            gamePath = AppRuntime.Settings!.Game.GetGamePath(request.Platform) is { Exists: true } path
                            ? path
                            : throw new CatLaunchException
                              (
@@ -910,7 +915,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     {
         var store = new CatWeGameAccountStore(accountManager);
 
-        weGameLogin = new CatWeGameLoginCapture(new CatWeGameLoginRealEnvironment(() => App.Settings.WeGamePath?.FullName), store, redactor)
+        weGameLogin = new CatWeGameLoginCapture(new CatWeGameLoginRealEnvironment(() => AppRuntime.Settings!.Game.WeGamePath?.FullName), store, redactor)
         {
             Screen     = new CatWeGameRealScreen(new CatZxingQrCodec()),
             // 接了 CH9329 硬件键鼠时, QQ 账号密码方式的号就地自动输入账号密码（没接会自动找不到、退回员工手动）
@@ -989,7 +994,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
 
             try
             {
-                var result = await LoginClient.LoginAsync
+                var result = await SharedLoginClient.LoginAsync
                              (
                                  LoginType.QuickLogin,
                                  new LoginRequest
@@ -1042,7 +1047,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
 
             try
             {
-                var result = await LoginClient.LoginAsync
+                var result = await SharedLoginClient.LoginAsync
                              (
                                  LoginType.Static,
                                  new LoginRequest
@@ -1113,7 +1118,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
             {
                 redactor.Register(token);
 
-                var result = await LoginClient.LoginAsync(LoginType.WeGame, CreateWeGameLoginRequest(token, true), loginToken).ConfigureAwait(false);
+                var result = await SharedLoginClient.LoginAsync(LoginType.WeGame, CreateWeGameLoginRequest(token, true), loginToken).ConfigureAwait(false);
 
                 // 登录时顺带签发的盛趣快速登录凭证界面版不存, 这里也不存, 只防它进日志
                 if (!string.IsNullOrEmpty(result.OAuthLogin?.QuickLoginSecret))
@@ -1189,8 +1194,8 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         {
             // WeGame 号没有盛趣快速登录凭证: 照界面版, 拿同一枚 WeGame 令牌再登录一次, 令牌不变所以没有要回写的
             var result = request.IsWeGame
-                             ? await LoginClient.LoginAsync(LoginType.WeGame, CreateWeGameLoginRequest(weGameToken!, false)).ConfigureAwait(false)
-                             : await LoginClient.LoginAsync(LoginType.QuickLogin, new LoginRequest { Account = account.UserName, Secret = quickKey!, DeviceProfile = device }).ConfigureAwait(false);
+                             ? await SharedLoginClient.LoginAsync(LoginType.WeGame, CreateWeGameLoginRequest(weGameToken!, false)).ConfigureAwait(false)
+                             : await SharedLoginClient.LoginAsync(LoginType.QuickLogin, new LoginRequest { Account = account.UserName, Secret = quickKey!, DeviceProfile = device }).ConfigureAwait(false);
 
             if (!request.IsWeGame)
                 await PersistQuickKeyAsync(result.OAuthLogin?.QuickLoginSecret).ConfigureAwait(false);
@@ -1201,21 +1206,21 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
                 return string.Empty;
 
             // 新 TGT 写回, 下次崩溃重启先用它换票据, 少登录一次; 守护记录也跟着换, 接管的进程拿到的是能用的那个
-            if (!string.IsNullOrEmpty(oauth.TGT) && !string.IsNullOrEmpty(oauth.Guid) && context?.LoginResult.OAuthLogin is { } current)
+            if (!string.IsNullOrEmpty(oauth.TGT) && !string.IsNullOrEmpty(oauth.GUID) && context?.LoginResult.OAuthLogin is { } current)
             {
                 redactor.Register(oauth.TGT);
                 current.TGT  = oauth.TGT;
-                current.Guid = oauth.Guid;
+                current.GUID = oauth.GUID;
                 await RewriteGameRecordCredentialsAsync().ConfigureAwait(false);
             }
 
             if (!string.IsNullOrEmpty(oauth.SessionID))
                 return oauth.SessionID;
 
-            if (string.IsNullOrEmpty(oauth.TGT) || string.IsNullOrEmpty(oauth.Guid))
+            if (string.IsNullOrEmpty(oauth.TGT) || string.IsNullOrEmpty(oauth.GUID))
                 return string.Empty;
 
-            var sessionId = await new LoginChannelContext(device).GetSessionIdAsync(oauth.TGT, oauth.Guid).ConfigureAwait(false);
+            var sessionId = await new LoginChannelContext(device).GetSessionIDAsync(oauth.TGT, oauth.GUID).ConfigureAwait(false);
             redactor.Register(sessionId);
             return sessionId;
         }
@@ -1232,11 +1237,11 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     {
         var oauth = context.LoginResult.OAuthLogin;
 
-        if (oauth is { TGT.Length: > 0, Guid.Length: > 0 })
+        if (oauth is { TGT.Length: > 0, GUID.Length: > 0 })
         {
             try
             {
-                var sessionId = await new LoginChannelContext(oauth.DeviceProfile ?? device).GetSessionIdAsync(oauth.TGT, oauth.Guid).ConfigureAwait(false);
+                var sessionId = await new LoginChannelContext(oauth.DeviceProfile ?? device).GetSessionIDAsync(oauth.TGT, oauth.GUID).ConfigureAwait(false);
                 redactor.Register(sessionId);
                 return sessionId;
             }
@@ -1259,7 +1264,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         var oauthLogin = context.LoginResult.OAuthLogin!;
         Exception? error = null;
 
-        if (!string.IsNullOrEmpty(oauthLogin.TGT) && !string.IsNullOrEmpty(oauthLogin.Guid))
+        if (!string.IsNullOrEmpty(oauthLogin.TGT) && !string.IsNullOrEmpty(oauthLogin.GUID))
         {
             redactor.Register(oauthLogin.TGT);
 
@@ -1269,7 +1274,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
             try
             {
                 var loginContext = new LoginChannelContext(oauthLogin.DeviceProfile ?? device);
-                oauthLogin.SessionID = await loginContext.GetSessionIdAsync(oauthLogin.TGT, oauthLogin.Guid).ConfigureAwait(false);
+                oauthLogin.SessionID = await loginContext.GetSessionIDAsync(oauthLogin.TGT, oauthLogin.GUID).ConfigureAwait(false);
                 redactor.Register(oauthLogin.SessionID);
             }
             catch (Exception ex)
@@ -1280,7 +1285,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         }
 
         // 崩溃重开: TGT 换票据失败（网络错误除外）, 或手里压根没有 TGT（接管来的游戏记录里没存或解不开）, 都用快速登录凭证刷新
-        var noTgt = string.IsNullOrEmpty(oauthLogin.TGT) || string.IsNullOrEmpty(oauthLogin.Guid);
+        var noTgt = string.IsNullOrEmpty(oauthLogin.TGT) || string.IsNullOrEmpty(oauthLogin.GUID);
 
         if (isRestart && CanRefreshByLogin && (error != null ? CatLoginFailures.Classify(error) != CatLoginFailureKind.Network : noTgt))
         {
@@ -1488,8 +1493,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         {
             if (watchCrashHandler)
             {
-                await launcher.RestartMonitor
-                              .MonitorAsync
+                await RestartMonitor.MonitorAsync
                               (
                                   launched,
                                   options,
@@ -1552,7 +1556,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         return result;
     }
 
-    /// <summary>大厅端口, 同 <see cref="XIVLauncher.Common.Game.Launcher" /> 启动参数 Dev.LobbyPort01</summary>
+    /// <summary>大厅端口, 同 <see cref="XIVLauncher.Game.GameLauncher" /> 启动参数 Dev.LobbyPort01</summary>
     private const int LOBBY_PORT = 54994;
 
     /// <summary>连不上大厅时多久再探一次: 只是问的频率, 结论只看这一次连没连上, 决定网络恢复后最多晚几秒发现</summary>
@@ -2162,9 +2166,9 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
 
     private FFXIVProcess LaunchProcess(bool dalamudOk, DalamudSession? dalamudSession)
     {
-        var settings          = App.Settings;
+        var settings          = AppRuntime.Settings!;
         var oauthLogin        = context.LoginResult.OAuthLogin!;
-        var dotnetRuntimePath = App.Dalamud.Updater.Runtime;
+        var dotnetRuntimePath = AppRuntime.Dalamud!.Updater.Runtime;
 
         Process? StartGame(GameStartRequest startRequest)
         {
@@ -2188,13 +2192,13 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
                 if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DOTNET_MULTILEVEL_LOOKUP")))
                     startRequest.Environment.Add("DOTNET_MULTILEVEL_LOOKUP", "0");
 
-                return dalamudSession.LaunchGame(new FileInfo(startRequest.ExePath), startRequest.Arguments, startRequest.Environment);
+                return dalamudSession.LaunchGame(new FileInfo(startRequest.EXEPath), startRequest.Arguments, startRequest.Environment);
             }
 
-            return NativeAclFix.LaunchGame
+            return NativeACLFix.LaunchGame
             (
                 startRequest.WorkingDirectory,
-                startRequest.ExePath,
+                startRequest.EXEPath,
                 startRequest.Arguments,
                 startRequest.Environment,
                 startRequest.DpiAwareness,
@@ -2206,7 +2210,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
 
         try
         {
-            launched = Launcher.LaunchGame
+            launched = launcher.LaunchGame
             (
                 StartGame,
                 oauthLogin.SessionID,
@@ -2216,10 +2220,10 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
                 context.Area.AreaGM,
                 context.Area.AreaConfigUpload,
                 Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(context.Areas))),
-                settings.AdditionalLaunchArgs,
+                settings.Game.AdditionalLaunchArgs,
                 gamePath,
-                settings.EncryptArgumentsV2,
-                settings.DPIAwareness
+                settings.Game.EncryptArgumentsV2,
+                settings.Game.DPIAwareness
             );
         }
         catch (BinaryNotPresentException ex)
@@ -2233,7 +2237,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
             throw new CatLaunchException(CatCodes.LAUNCH_FAILED, $"启动游戏进程失败: {ex.GetType().Name}: {ex.Message}");
         }
 
-        Troubleshooting.LogTroubleshooting(gamePath);
+        _ = AppRuntime.Diagnostics?.LogTroubleshootingAsync(gamePath);
 
         return launched ?? throw new CatLaunchException(CatCodes.LAUNCH_FAILED, "游戏进程为空");
     }
@@ -2335,7 +2339,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
                 DcTravelPort              = LocalApiPort,
                 SndaId                    = oauth?.SndaID,
                 Tgt                       = await EncryptOrNullAsync(oauth?.TGT).ConfigureAwait(false),
-                Guid                      = await EncryptOrNullAsync(oauth?.Guid).ConfigureAwait(false),
+                Guid                      = await EncryptOrNullAsync(oauth?.GUID).ConfigureAwait(false),
                 MinionFingerprint         = request.CardFingerprint,
                 MinionVariant             = request.Variant,
                 MinionClientDir           = clientDirs.CurrentPath,
@@ -2371,7 +2375,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
                 return record with
                 {
                     Tgt = await EncryptOrNullAsync(oauth?.TGT).ConfigureAwait(false),
-                    Guid = await EncryptOrNullAsync(oauth?.Guid).ConfigureAwait(false),
+                    Guid = await EncryptOrNullAsync(oauth?.GUID).ConfigureAwait(false),
                     UpdatedAt = DateTimeOffset.UtcNow
                 };
             }
@@ -2468,7 +2472,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     {
         foreach (var plugin in request.DalamudPlugins ?? [])
         {
-            var result = await DalamudPluginEnsurer.EnsureAsync(App.Dalamud.ConfigDirectory, plugin.Name!, plugin.Repo!, cancellationToken).ConfigureAwait(false);
+            var result = await DalamudPluginEnsurer.EnsureAsync(AppRuntime.Dalamud!.ConfigDirectory, plugin.Name!, plugin.Repo!, cancellationToken).ConfigureAwait(false);
             Log.Information("[CatHost] 卫月插件 {Name}: {Action}{Error}", plugin.Name, result.Action, result.Error == null ? "" : $"（{result.Error}）");
 
             if (!result.Ok)
@@ -2495,16 +2499,16 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
 
         try
         {
-            var settings = App.Settings;
-            var session = App.Dalamud.CreateLauncher
+            var settings = AppRuntime.Settings!;
+            var session = AppRuntime.Dalamud!.CreateLauncher
             (
                 gamePath,
-                new DalamudLaunchOptions(settings.DalamudLoadMethod, (int)settings.DalamudInjectionDelayMS, false, noPlugins, noThird)
+                new DalamudLaunchOptions(settings.Dalamud.LoadMethod, (int)settings.Dalamud.InjectionDelayMS, false, noPlugins, noThird)
             );
 
-            App.Dalamud.RunUpdater();
+            AppRuntime.Dalamud!.RunUpdater();
 
-            return session.EnsureReady(gamePath) == DalamudSession.DalamudInstallState.Ok
+            return session.EnsureReadyAsync(gamePath).GetAwaiter().GetResult() == DalamudSession.DalamudInstallState.Ok
                        ? (session, null)
                        : (null, "Dalamud 尚未准备完成（下载或校验未通过）");
         }

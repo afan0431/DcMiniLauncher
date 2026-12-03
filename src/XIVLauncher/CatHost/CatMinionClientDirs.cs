@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Serilog;
-using XIVLauncher.Common.Util;
+using XIVLauncher.Core.Utilities;
 using XIVLauncher.InGame;
 using XIVLauncher.Minion;
 
@@ -109,7 +109,7 @@ public sealed class CatMinionClientDirs : ICatMinionClientDirs
     /// </summary>
     public CatMinionClientDirs(Func<bool>? enabled = null, Func<string>? mainInstall = null, Func<string, string>? clientsRoot = null)
     {
-        this.enabled     = enabled ?? (() => App.Settings?.MinionClientDirEnabled ?? true);
+        this.enabled     = enabled ?? (() => AppRuntime.Settings?.Minion.ClientDirEnabled ?? true);
         this.mainInstall = mainInstall ?? (() => MinionInstall.InstallPath);
         this.clientsRoot = clientsRoot ?? MinionClientDir.RootFor;
     }

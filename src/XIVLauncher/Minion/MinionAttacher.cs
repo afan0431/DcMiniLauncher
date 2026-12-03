@@ -3,7 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using Serilog;
 using XIVLauncher.CatHost;
-using XIVLauncher.Common.Game;
+using XIVLauncher.Game;
 using XIVLauncher.Dalamud;
 
 namespace XIVLauncher.Minion;
@@ -461,7 +461,7 @@ public static class MinionAttacher
         if (!errorLines.IsEmpty)
             return MinionAttachResult.Failed($"MinionLauncher 报错: {string.Join(" / ", errorLines)}");
 
-        // 正常收尾打的是 "Exiting Launcher, returning PID = <游戏PID>" —— 退出码可能就是那个 PID,
+        // 正常收尾打的是 "Exiting GameLauncher, returning PID = <游戏PID>" —— 退出码可能就是那个 PID,
         // 所以只有负数才判失败（实测参数错误时是 -106）, 正数不当失败看。
         if (exitCode == ACCESS_VIOLATION)
             return MinionAttachResult.Crashed($"MinionLauncher 异常退出 (ExitCode={exitCode}), 详见日志");
@@ -514,12 +514,12 @@ public static class MinionAttacher
     /// </summary>
     private static TimeSpan ResolveAttachDelay(bool dalamudInjected)
     {
-        var configured = (int)Math.Clamp(App.Settings.MinionAttachDelayMS, 0, 120_000);
+        var configured = (int)Math.Clamp(AppRuntime.Settings!.Minion.AttachDelayMS, 0, 120_000);
 
         if (!dalamudInjected)
             return TimeSpan.FromMilliseconds(configured);
 
-        var dalamudDelay = (int)Math.Clamp(App.Settings.DalamudInjectionDelayMS, 0, DalamudLaunchOptions.MAX_DELAY_INITIALIZE_MS);
+        var dalamudDelay = (int)Math.Clamp(AppRuntime.Settings!.Dalamud.InjectionDelayMS, 0, DalamudLaunchOptions.MAX_DELAY_INITIALIZE_MS);
         var afterDalamud = dalamudDelay + MIN_DELAY_AFTER_DALAMUD_MS;
 
         if (afterDalamud > configured)

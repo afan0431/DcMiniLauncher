@@ -3,10 +3,10 @@ using System.IO;
 using System.Net.Http;
 using System.Text.Json;
 using XIVLauncher.CatHost;
-using XIVLauncher.Common;
-using XIVLauncher.Common.Game;
-using XIVLauncher.Common.Game.Exceptions;
-using XIVLauncher.Common.Game.International;
+using XIVLauncher.Core;
+using XIVLauncher.Game;
+using XIVLauncher.Game.Exceptions;
+using XIVLauncher.Game.International;
 using XIVLauncher.Dalamud;
 using XIVLauncher.Minion;
 using XIVLauncher.Test.CatHost;
@@ -602,7 +602,7 @@ public sealed class CatInternationalGameRunnerTests : IDisposable
 
         // 起游戏的请求
         var start = environment.StartRequest!;
-        Assert.Equal(Path.Combine(game.Root.FullName, "game", "ffxiv_dx11.exe"), start.ExePath);
+        Assert.Equal(Path.Combine(game.Root.FullName, "game", "ffxiv_dx11.exe"), start.EXEPath);
         Assert.Equal(Path.Combine(game.Root.FullName, "game"), start.WorkingDirectory);
         Assert.StartsWith("//**sqex0003", start.Arguments);
         Assert.EndsWith("**//", start.Arguments);

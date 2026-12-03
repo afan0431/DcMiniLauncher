@@ -27,10 +27,11 @@ public sealed class DalamudService : IDalamudService
         this.troubleshootingProvider = troubleshootingProvider;
         this.compatibilityCheck      = compatibilityCheck ?? new DalamudCompatibilityCheck();
 
-        Updater = new DalamudUpdater(hostPaths.AddonDirectory, hostPaths.RuntimeDirectory, hostPaths.AssetDirectory)
-        {
-            ProgressSink = progressSink
-        };
+        Updater = new DalamudUpdater
+            (hostPaths.AddonDirectory, hostPaths.RuntimeDirectory, hostPaths.AssetDirectory, Path.Combine(hostPaths.LauncherDirectory.FullName, "Resources"))
+            {
+                ProgressSink = progressSink
+            };
         Updater.StatusChanged += HandleUpdaterStatusChanged;
     }
 
@@ -53,7 +54,7 @@ public sealed class DalamudService : IDalamudService
             options.FakeLogin,
             options.NoPlugins,
             options.NoThirdPlugins,
-            troubleshootingProvider.GetTroubleshootingJson(gamePath),
+            troubleshootingProvider.GetTroubleshootingJSON(gamePath),
             gameVersionProvider
         );
 

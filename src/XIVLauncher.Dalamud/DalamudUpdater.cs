@@ -1,12 +1,12 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Cryptography;
-using Newtonsoft.Json;
+using System.Text.Json;
 using Serilog;
-using XIVLauncher.Common.Constant;
-using XIVLauncher.Common.Http;
-using XIVLauncher.Common.Runtime;
-using XIVLauncher.Common.Util;
+using XIVLauncher.Core.Constants;
+using XIVLauncher.Core.Http;
+using XIVLauncher.Game.Runtime;
+using XIVLauncher.Core.Utilities;
 
 namespace XIVLauncher.Dalamud;
 
@@ -14,7 +14,7 @@ public class DalamudUpdater : IDalamudUpdater
 {
     public DirectoryInfo Runtime { get; }
 
-    private DateTime? lastCompletionUtc;
+    private DateTime? lastCompletionUTC;
     private Task?     updateTask;
 
     public DownloadState State
@@ -25,7 +25,7 @@ public class DalamudUpdater : IDalamudUpdater
             field = value;
 
             if (value == DownloadState.Done)
-                lastCompletionUtc = DateTime.UtcNow;
+                lastCompletionUTC = DateTime.UtcNow;
 
             NotifyStatusChanged();
         }
@@ -63,7 +63,7 @@ public class DalamudUpdater : IDalamudUpdater
     /// <summary>本地版本被确认时游戏是哪一版; 只在 <see cref="UsingConfirmedLocal" /> 时有意义</summary>
     public string? ConfirmedGameVersion { get; private set; }
 
-    private static readonly ConcurrentDictionary<string, (long Length, long LastWriteTimeUtcTicks, string Hash)> CachedFileHashes =
+    private static readonly ConcurrentDictionary<string, (long Length, long LastWriteTimeUTCTicks, string Hash)> CachedFileHashes =
         new(StringComparer.OrdinalIgnoreCase);
 
     private readonly DirectoryInfo addonDirectory;
@@ -75,6 +75,7 @@ public class DalamudUpdater : IDalamudUpdater
 
     private string UpdateMutexName => CrossProcessMutex.NameForPath("DcMiniLauncher-DalamudUpdate", addonDirectory.FullName);
     private readonly DirectoryInfo assetDirectory;
+    private readonly string        resourcesPath;
 
     private readonly HttpClient httpClient;
 
@@ -85,13 +86,15 @@ public class DalamudUpdater : IDalamudUpdater
         DirectoryInfo addonDirectory,
         DirectoryInfo runtimeDirectory,
         DirectoryInfo assetDirectory,
+        string        resourcesPath,
         HttpClient?   httpClient = null
     )
     {
         this.addonDirectory = addonDirectory;
         Runtime             = runtimeDirectory;
         this.assetDirectory = assetDirectory;
-        this.httpClient     = httpClient ?? XLHttpClientFactory.Create(TimeSpan.FromSeconds(10), 50, DecompressionMethods.All);
+        this.resourcesPath  = resourcesPath;
+        this.httpClient     = httpClient ?? XLHTTPClientFactory.Create(TimeSpan.FromSeconds(10), 50, DecompressionMethods.All);
 
         if (httpClient == null)
         {
@@ -110,7 +113,7 @@ public class DalamudUpdater : IDalamudUpdater
     {
         if (State == DownloadState.Done && !refreshVersionInfo)
         {
-            if (lastCompletionUtc is { } lastCompletion && DateTime.UtcNow - lastCompletion < TimeSpan.FromHours(24))
+            if (lastCompletionUTC is { } lastCompletion && DateTime.UtcNow - lastCompletion < TimeSpan.FromHours(24))
             {
                 Log.Information("[DUPDATE] Dalamud 更新已完成，跳过重复检查");
                 return;
@@ -175,7 +178,7 @@ public class DalamudUpdater : IDalamudUpdater
                     {
                         State = DownloadState.Done;
                         // 没连上发行源不算「更新完成」: 下次 Run 照样去问
-                        lastCompletionUtc = null;
+                        lastCompletionUTC = null;
                         return;
                     }
 
@@ -189,8 +192,8 @@ public class DalamudUpdater : IDalamudUpdater
         );
     }
 
-    public void WaitForCompletion() =>
-        Volatile.Read(ref updateTask)?.GetAwaiter().GetResult();
+    public Task WaitForCompletionAsync() =>
+        Volatile.Read(ref updateTask) ?? Task.CompletedTask;
 
     #region Steps
 
@@ -283,7 +286,7 @@ public class DalamudUpdater : IDalamudUpdater
         try
         {
             Log.Information("[DUPDATE] 开始下载 Dalamud 本体");
-            await DownloadDalamud(currentVersionPath).ConfigureAwait(true);
+            await DownloadDalamud(currentVersionPath).ConfigureAwait(false);
 
             Log.Information("[DUPDATE] 清理旧版本 Dalamud 文件");
             CleanUpOld(addonPath, Version);
@@ -318,7 +321,7 @@ public class DalamudUpdater : IDalamudUpdater
 
         try
         {
-            var assetResult = await DalamudAssetManager.EnsureAssets(this, assetDirectory).ConfigureAwait(true);
+            var assetResult = await DalamudAssetManager.EnsureAssets(this, assetDirectory, httpClient).ConfigureAwait(false);
             AssetDirectory = assetResult.AssetDir;
             Log.Information("[DUPDATE] 资源文件验证完成: {Path}", AssetDirectory.FullName);
         }
@@ -584,7 +587,7 @@ public class DalamudUpdater : IDalamudUpdater
             if (addonPath.Exists)
                 addonPath.Delete(true);
             addonPath.Create();
-            PlatformHelpers.Unzip7ZAsset(downloadPath, addonPath.FullName);
+            PlatformHelpers.Unzip7ZAsset(downloadPath, addonPath.FullName, resourcesPath);
         }
         finally
         {
@@ -596,14 +599,14 @@ public class DalamudUpdater : IDalamudUpdater
     private static bool CheckIntegrity
     (
         DirectoryInfo directory,
-        string        hashesJson
+        string        hashesJSON
     )
     {
         try
         {
             Log.Verbose("[DUPDATE] 开始检查目录 {Directory} 的完整性", directory.FullName);
 
-            var hashes = JsonConvert.DeserializeObject<Dictionary<string, string>>(hashesJson);
+            var hashes = JsonSerializer.Deserialize<Dictionary<string, string>>(hashesJSON);
             if (hashes == null)
                 throw new InvalidDataException("Dalamud 文件校验清单为空");
 
@@ -657,12 +660,12 @@ public class DalamudUpdater : IDalamudUpdater
             fileInfo.Refresh();
 
             var fileLength            = fileInfo.Length;
-            var lastWriteTimeUtcTicks = fileInfo.LastWriteTimeUtc.Ticks;
+            var lastWriteTimeUTCTicks = fileInfo.LastWriteTimeUtc.Ticks;
 
             if (CachedFileHashes.TryGetValue
                     (path, out var cachedFileHash)                 &&
                 cachedFileHash.Length                == fileLength &&
-                cachedFileHash.LastWriteTimeUtcTicks == lastWriteTimeUtcTicks)
+                cachedFileHash.LastWriteTimeUTCTicks == lastWriteTimeUTCTicks)
                 return cachedFileHash.Hash;
 
             using var stream = fileInfo.Open
@@ -679,7 +682,7 @@ public class DalamudUpdater : IDalamudUpdater
             using var md5 = MD5.Create();
 
             var hash = Convert.ToHexString(md5.ComputeHash(stream));
-            CachedFileHashes[path] = (fileLength, lastWriteTimeUtcTicks, hash);
+            CachedFileHashes[path] = (fileLength, lastWriteTimeUTCTicks, hash);
             return hash;
         }
         catch (Exception e)
@@ -755,7 +758,7 @@ public class DalamudUpdater : IDalamudUpdater
         IReadOnlyList<(string Url, string Path)> files
     )
     {
-        using var downloader = new HttpClientDownloadWithProgress(files);
+        using var downloader = new HTTPClientDownloadWithProgress(files);
         downloader.ProgressChanged += ReportLoadingProgressCore;
 
         await downloader.Download().ConfigureAwait(false);

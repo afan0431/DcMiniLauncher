@@ -1,5 +1,5 @@
 using Newtonsoft.Json;
-using XIVLauncher.Common;
+using XIVLauncher.Core;
 
 namespace XIVLauncher.Dalamud.International;
 

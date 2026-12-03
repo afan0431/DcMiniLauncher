@@ -1,8 +1,8 @@
 using System.IO;
 using System.Net;
 using System.Net.Http;
-using XIVLauncher.Common.Constant;
-using XIVLauncher.Common.Game.International;
+using XIVLauncher.Core.Constants;
+using XIVLauncher.Game.International;
 using Xunit;
 using Xunit.Abstractions;
 
