@@ -1,13 +1,12 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Text;
-using System.Text.Json;
 using Serilog;
 using XIVLauncher.Accounts;
 using XIVLauncher.Accounts.DeviceProfiles;
 using XIVLauncher.Application.Diagnostics;
 using XIVLauncher.Application.GameClientFiles;
 using XIVLauncher.Core;
+using XIVLauncher.Core.Constants;
 using XIVLauncher.Dalamud;
 using XIVLauncher.Game;
 using XIVLauncher.Game.CompanionApp;
@@ -33,8 +32,6 @@ public sealed class GameLaunchUseCase
     IGameLaunchExtension     launchExtension
 ) : IGameLaunchUseCase
 {
-    private const string LAUNCHER_TITLE = "XIVLauncherCN (Soil)";
-
     private static readonly string[] GameProcessNames = ["ffxiv_dx11", "ffxiv"];
 
     public async Task<FFXIVProcess?> StartGameAsync
@@ -55,7 +52,7 @@ public sealed class GameLaunchUseCase
         {
             await presenter.ShowMessageAsync
             (
-                LAUNCHER_TITLE,
+                AppBranding.LAUNCHER_TITLE,
                 "当前账号渠道的游戏目录无效, 请在设置中重新选择",
                 GameLaunchMessageKind.Error
             ).ConfigureAwait(false);
@@ -76,7 +73,7 @@ public sealed class GameLaunchUseCase
             Log.Error(ex, "[GameLaunch] 获取服务器信息失败");
             await presenter.ShowMessageAsync
             (
-                LAUNCHER_TITLE,
+                AppBranding.LAUNCHER_TITLE,
                 "获取服务器信息失败, 无法启动游戏",
                 GameLaunchMessageKind.Error
             ).ConfigureAwait(false);
@@ -105,7 +102,7 @@ public sealed class GameLaunchUseCase
                 {
                     await presenter.ShowMessageAsync
                     (
-                        LAUNCHER_TITLE,
+                        AppBranding.LAUNCHER_TITLE,
                         compatibilityOutcome.ErrorMessage,
                         GameLaunchMessageKind.Warning
                     ).ConfigureAwait(false);
@@ -137,7 +134,7 @@ public sealed class GameLaunchUseCase
         {
             await presenter.ShowMessageAsync
             (
-                LAUNCHER_TITLE,
+                AppBranding.LAUNCHER_TITLE,
                 "会话已过期,请重新登录",
                 GameLaunchMessageKind.Warning
             ).ConfigureAwait(false);
@@ -300,7 +297,7 @@ public sealed class GameLaunchUseCase
         {
             await presenter.ShowMessageAsync
             (
-                LAUNCHER_TITLE,
+                AppBranding.LAUNCHER_TITLE,
                 "当前账号渠道的游戏目录无效, 请在设置中重新选择",
                 GameLaunchMessageKind.Error
             ).ConfigureAwait(false);
@@ -312,7 +309,7 @@ public sealed class GameLaunchUseCase
             Log.Error("[GameLaunch] LaunchGameWithRetryLoop: loginResult.State should have been LoginState.Ok ({LoginState})", loginResult.State);
             await presenter.ShowMessageAsync
             (
-                LAUNCHER_TITLE,
+                AppBranding.LAUNCHER_TITLE,
                 "XIVLauncher 发生错误，请稍后重试。若持续发生，请上报反馈。\n\n发生了不可能发生的事情",
                 GameLaunchMessageKind.Error
             ).ConfigureAwait(false);
@@ -349,7 +346,7 @@ public sealed class GameLaunchUseCase
             Log.Error(ex, "[GameLaunch] 启动前补丁检查失败");
             await presenter.ShowMessageAsync
             (
-                LAUNCHER_TITLE,
+                AppBranding.LAUNCHER_TITLE,
                 $"检查游戏更新时发生错误，请稍后重试\n\n{ex.Message}",
                 GameLaunchMessageKind.Error
             ).ConfigureAwait(false);
@@ -371,7 +368,7 @@ public sealed class GameLaunchUseCase
                     Log.Error("[GameLaunch] SNDAID 为空，取消登录");
                     await presenter.ShowMessageAsync
                     (
-                        LAUNCHER_TITLE,
+                        AppBranding.LAUNCHER_TITLE,
                         "登录异常: SNDAID 为空",
                         GameLaunchMessageKind.Error
                     ).ConfigureAwait(false);
@@ -537,7 +534,7 @@ public sealed class GameLaunchUseCase
                 Log.Error(ex, "[GameLaunch] 通过 TGT 获取 session ticket 失败，登录可能已过期");
                 await presenter.ShowMessageAsync
                 (
-                    LAUNCHER_TITLE,
+                    AppBranding.LAUNCHER_TITLE,
                     "登录会话已过期，请重新登录",
                     GameLaunchMessageKind.Error
                 ).ConfigureAwait(false);
@@ -550,7 +547,7 @@ public sealed class GameLaunchUseCase
             Log.Error("[GameLaunch] SessionID 为空且无法通过 TGT 获取，取消登录");
             await presenter.ShowMessageAsync
             (
-                LAUNCHER_TITLE,
+                AppBranding.LAUNCHER_TITLE,
                 "登录异常: SessionID 为空",
                 GameLaunchMessageKind.Error
             ).ConfigureAwait(false);
@@ -591,7 +588,8 @@ public sealed class GameLaunchUseCase
                             (
                                 "默认情况下无法启动两个以上游戏进程",
                                 $"请检查是否存在尚未正常关闭的游戏进程 (当前: {count})",
-                                null
+                                null,
+                                true
                             )
                         );
                     }

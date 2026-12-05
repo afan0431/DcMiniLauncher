@@ -10,6 +10,7 @@ using XIVLauncher.Login.WeGame;
 using XIVLauncher.Settings;
 using XIVLauncher.Windows.ViewModel.Main;
 using XIVLauncher.Windows.ViewModel.Main.Services;
+using XIVLauncher.Windows.Services;
 using XIVLauncher.Xaml;
 
 namespace XIVLauncher.Windows.Main;
@@ -50,8 +51,9 @@ public partial class MainWindow
 
         LoginCard.AccountListView.ContextMenu!.DataContext = viewModel.AccountSwitcher;
 
-        viewModel.WorkflowInteractionFactory = () => new MainWindowLoginUIService(this, viewModel.LoginPage, settingsStore, accountService);
-        viewModel.IsWindowActive             = () => Dispatcher.Invoke(() => IsVisible);
+        viewModel.WorkflowInteractionFactory = () => new MainWindowLoginUIService
+            (services.GetRequiredService<DialogService>(), this, viewModel.LoginPage, settingsStore, accountService);
+        viewModel.IsWindowActive = () => Dispatcher.Invoke(() => IsVisible);
 
         // 注入选择那一列只在登录后出现, 窗口宽度跟着让位, 免得登录页右边空一块
         viewModel.PropertyChanged += (_, e) =>
@@ -92,6 +94,7 @@ public partial class MainWindow
         NewsCarousel.BannerClicked             += viewModel.OpenBanner;
         NewsList.NewsClicked                   += viewModel.OpenNews;
         NewsList.NewsCenterClicked             += viewModel.OpenNewsCenter;
+        NewsList.RefreshRequested              += () => newsService.RefreshHeadlinesAsync();
         LoginCard.SettingsRequested            += OnSettingsRequested;
         LoginCard.AccountSwitchRequested       += OnAccountSwitchRequested;
         LoginCard.AccountFieldCopyRequested    += OnAccountFieldCopyRequested;
@@ -253,7 +256,7 @@ public partial class MainWindow
         EventArgs e
     )
     {
-        var window = new SettingsWindow(Model.Settings)
+        var window = new SettingsWindow(Model.Settings, services.GetRequiredService<IDialogService>())
         {
             Owner = this
         };

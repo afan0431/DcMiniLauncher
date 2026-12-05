@@ -14,6 +14,7 @@ using XIVLauncher.Application.Login;
 using XIVLauncher.Application.News;
 using XIVLauncher.Application.Update;
 using XIVLauncher.Core;
+using XIVLauncher.Core.Constants;
 using XIVLauncher.Dalamud;
 using XIVLauncher.Game;
 using XIVLauncher.Login.Client;
@@ -62,6 +63,15 @@ internal sealed class StartupHost
         CancellationToken cancellationToken = default
     )
     {
+        // 有启动器（无界面的或界面版的）正守着游戏时不自动应用已下载的更新, 免得把守护进程一起结束
+        var velopack = VelopackApp.Build()
+                                  .SetAutoApplyOnStartup(!UpdateOrchestrator.WouldKillGameGuard());
+#if RELEASE
+        var restartedByUpdater = false;
+        velopack.OnRestarted(_ => restartedByUpdater = true);
+#endif
+        velopack.Run();
+
         ParseCommandLine();
 
         var appPaths      = AppPaths.Create(commandLineOptions.RoamingPath);
@@ -79,15 +89,9 @@ internal sealed class StartupHost
         ApplyStaticDependencies(patchPaths, settingsStore);
         ApplyRuntime(patchPaths, settingsStore);
 
-        cancellationToken.ThrowIfCancellationRequested();
-        // 有启动器（无界面的或界面版的）正守着游戏时不自动应用已下载的更新, 免得把守护进程一起结束
-        VelopackApp.Build()
-                   .SetAutoApplyOnStartup(!UpdateOrchestrator.WouldKillGameGuard())
-                   .Run();
-
 #if RELEASE
         cancellationToken.ThrowIfCancellationRequested();
-        await CheckLauncherUpdateAsync().ConfigureAwait(false);
+        await RunLauncherUpdateAsync(restartedByUpdater, cancellationToken).ConfigureAwait(false);
 
         if (Context.IsRestartingForUpdate)
             return;
@@ -126,7 +130,7 @@ internal sealed class StartupHost
             MessageBox.Show
             (
                 "无法解析命令行参数, 请反馈此问题\n\n" + ex.Message,
-                "XIVLauncherCN (Soil)",
+                AppBranding.LAUNCHER_TITLE,
                 MessageBoxButton.OK,
                 MessageBoxImage.Error
             );
@@ -134,7 +138,7 @@ internal sealed class StartupHost
         }
     }
 
-    private static ISettingsStore InitializeLogging
+    private static JsonSettingsStore InitializeLogging
     (
         AppPaths appPaths
     )
@@ -164,7 +168,7 @@ internal sealed class StartupHost
             MessageBox.Show
             (
                 "无法设置日志记录, 请反馈此问题\n\n" + ex.Message,
-                "XIVLauncherCN (Soil)",
+                AppBranding.LAUNCHER_TITLE,
                 MessageBoxButton.OK,
                 MessageBoxImage.Error
             );
@@ -174,7 +178,7 @@ internal sealed class StartupHost
 
     private void ApplyCommandLineOverrides
     (
-        ISettingsStore settingsStore
+        JsonSettingsStore settingsStore
     )
     {
         try
@@ -250,7 +254,8 @@ internal sealed class StartupHost
         services.AddSingleton<ILoginUseCase, LoginUseCase>();
 
         services.AddSingleton<IUIDispatcher, UIDispatcher>();
-        services.AddSingleton<IDialogService, DialogService>();
+        services.AddSingleton<DialogService>();
+        services.AddSingleton<IDialogService>(serviceProvider => serviceProvider.GetRequiredService<DialogService>());
         services.AddSingleton<IExternalLaunchService, ExternalLaunchService>();
         services.AddSingleton<IShortcutService, ShortcutService>();
 
@@ -307,7 +312,7 @@ internal sealed class StartupHost
 
     private async Task InitializeAccountsAsync
     (
-        ISettingsStore settingsStore
+        JsonSettingsStore settingsStore
     )
     {
         var accountService = Services.GetRequiredService<IAccountService>();
@@ -354,34 +359,33 @@ internal sealed class StartupHost
         };
     }
 
-    private void ApplyStaticDependencies
+    private static void ApplyStaticDependencies
     (
         AppPaths       appPaths,
         ISettingsStore settingsStore
     )
     {
-        CustomMessageBox.Diagnostics   = Services.GetRequiredService<IDiagnosticsService>();
-        CustomMessageBox.SettingsStore = settingsStore;
-        CustomMessageBox.PathProvider  = appPaths;
-
         PreserveWindowPosition.SettingsStore = settingsStore;
 
         AccountSwitcherEntry.PathProvider = appPaths;
     }
 
 #if RELEASE
-    private async Task CheckLauncherUpdateAsync()
+    private async Task RunLauncherUpdateAsync
+    (
+        bool              restartedByUpdater,
+        CancellationToken cancellationToken
+    )
     {
         var updateService = Services.GetRequiredService<LauncherUpdateService>();
         updateService.BlockedReason = UpdateOrchestrator.BlockedReason;
-        var presenter = Services.GetRequiredService<WPFUpdatePresenter>();
+        var presenter     = Services.GetRequiredService<WPFUpdatePresenter>();
 
         LauncherUpdateOutcome outcome;
 
         try
         {
-            Log.Information("开始检查启动器更新");
-            outcome = await updateService.RunAsync().ConfigureAwait(false);
+            outcome = await updateService.RunAsync(restartedByUpdater, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -421,7 +425,7 @@ internal sealed class StartupHost
     {
         IDalamudProgressSink? progressSink = null;
 
-        var ready = new ManualResetEventSlim();
+        var ready = new TaskCompletionSource();
 
         var overlayThread = new Thread
         (() =>
@@ -430,7 +434,7 @@ internal sealed class StartupHost
                 overlay.Hide();
 
                 progressSink = new StartupDalamudProgressSink(overlay);
-                ready.Set();
+                ready.SetResult();
 
                 Dispatcher.Run();
             }
@@ -443,8 +447,7 @@ internal sealed class StartupHost
         overlayThread.SetApartmentState(ApartmentState.STA);
         overlayThread.Start();
 
-        ready.Wait();
-        ready.Dispose();
+        ready.Task.Wait();
 
         return progressSink!;
     }

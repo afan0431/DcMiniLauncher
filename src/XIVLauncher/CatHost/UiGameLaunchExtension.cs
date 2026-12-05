@@ -10,7 +10,7 @@ using XIVLauncher.Login.Models;
 using XIVLauncher.Minion;
 using XIVLauncher.Settings;
 using XIVLauncher.Update;
-using XIVLauncher.Windows;
+using XIVLauncher.Windows.Services;
 using XIVLauncher.Windows.ViewModel.Main;
 
 namespace XIVLauncher.CatHost;
@@ -23,12 +23,14 @@ internal sealed class UiGameLaunchExtension
 (
     ISettingsStore            settingsStore,
     IAccountService           accountService,
-    InjectionOptionsViewModel injectionOptions
+    InjectionOptionsViewModel injectionOptions,
+    IDialogService            dialogService
 ) : IGameLaunchExtension
 {
     private readonly ISettingsStore            settingsStore    = settingsStore;
     private readonly IAccountService           accountService   = accountService;
     private readonly InjectionOptionsViewModel injectionOptions = injectionOptions;
+    private readonly IDialogService            dialogService    = dialogService;
 
     /// <inheritdoc />
     public IGameLaunchSession Begin(GameLaunchContext context) =>
@@ -191,10 +193,8 @@ internal sealed class UiGameLaunchExtension
             {
                 Log.Error(ex, "[Minion] 挂载时发生未处理异常");
 
-                CustomMessageBox.Builder
-                                .NewFrom(ex, "Minion")
-                                .WithAppendText("\n\n挂载 Minion 时发生错误, 游戏已经启动, 不受影响")
-                                .Show();
+                // 不等对话框关掉: 游戏已经起来了, 后面的登记与守护照常进行
+                _ = owner.dialogService.ShowExceptionAsync(ex, "Minion", "挂载 Minion 时发生错误, 游戏已经启动, 不受影响");
             }
             finally
             {
@@ -243,15 +243,12 @@ internal sealed class UiGameLaunchExtension
             };
         }
 
-        private static void ShowMinionFailure(string error)
+        private void ShowMinionFailure(string error)
         {
             Log.Error("[Minion] 挂载失败: {Error}", error);
 
-            CustomMessageBox.Builder
-                            .NewFrom($"挂载 Minion 失败\n\n{error}")
-                            .WithImage(MessageBoxImage.Warning)
-                            .WithAppendText("\n\n游戏已经启动, 不受影响")
-                            .Show();
+            // 不等对话框关掉: 游戏已经起来了, 后面的登记与守护照常进行
+            _ = owner.dialogService.ShowWarningAsync($"挂载 Minion 失败\n\n{error}\n\n游戏已经启动, 不受影响", "Minion");
         }
 
         /// <summary>

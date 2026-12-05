@@ -123,7 +123,8 @@ internal sealed partial class InjectionOptionsViewModel : ObservableObject
             isReloading = false;
         }
 
-        dialogService.ShowMessage
+        // 开关是同步属性: 不等对话框关掉, 先把开关弹回去
+        _ = dialogService.ShowWarningAsync
         (
             $"""
              Minion 注入还缺少配置：
@@ -132,11 +133,7 @@ internal sealed partial class InjectionOptionsViewModel : ObservableObject
 
              请补齐后再打开此开关。
              """,
-            "Minion 注入",
-            MessageBoxButton.OK,
-            MessageBoxImage.Exclamation,
-            false,
-            false
+            "Minion 注入"
         );
 
         RefreshStatus();
