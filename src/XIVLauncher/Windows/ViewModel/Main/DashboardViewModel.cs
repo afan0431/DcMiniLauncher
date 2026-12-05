@@ -1,9 +1,10 @@
-using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using XIVLauncher.Core.Constants;
 using XIVLauncher.Login.Models;
+using XIVLauncher.Windows.ViewModel.Main.Models;
 
 namespace XIVLauncher.Windows.ViewModel.Main;
 
@@ -12,19 +13,26 @@ public sealed partial class DashboardViewModel
     Action<LoginAfterAction>   requestStartGameAction,
     Action                     requestSwitchAccountAction,
     Action                     requestOpenDeviceProfileAction,
-    Func<string, string, Task> requestOpenAuthenticatedSiteAction,
-    Action<LoginArea>          requestSetAreaAction
+    Action                     requestOpenAccountProfileAction,
+    Func<string, string, Task> requestOpenAuthenticatedSiteAction
 )
     : ObservableObject
 {
-    public ObservableCollection<LoginArea> Areas { get; } = [];
-
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SwitchAccountCommand))]
     public partial bool IsSwitchingAccount { get; set; }
 
     [ObservableProperty]
     public partial string AccountName { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string AccountDisplayName { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasAccountRemark { get; set; }
+
+    [ObservableProperty]
+    public partial ImageSource ProfileImage { get; set; } = AccountSwitcherEntry.GetDefaultProfileImage();
 
     [ObservableProperty]
     public partial string GameVersion { get; set; } = string.Empty;
@@ -36,34 +44,6 @@ public sealed partial class DashboardViewModel
     public string StartGameButtonText => IsGameUpdateAvailable ?
                                              "更新游戏" :
                                              "启动游戏";
-
-    [ObservableProperty]
-    public partial string AreaName { get; set; } = string.Empty;
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsAreaOnline))]
-    [NotifyPropertyChangedFor(nameof(IsAreaMaintenance))]
-    public partial int AreaStatus { get; set; }
-
-    public bool IsAreaOnline      => AreaStatus != 4;
-    public bool IsAreaMaintenance => AreaStatus == 4;
-
-    public LoginArea? SelectedArea
-    {
-        get;
-        set
-        {
-            if (!SetProperty(ref field, value))
-                return;
-
-            if (value == null)
-                return;
-
-            requestSetAreaAction(value);
-            AreaName   = value.AreaName;
-            AreaStatus = value.AreaStatus;
-        }
-    }
 
     [RelayCommand]
     private void StartGame() =>
@@ -96,6 +76,10 @@ public sealed partial class DashboardViewModel
     [RelayCommand]
     private void OpenDeviceProfile() =>
         requestOpenDeviceProfileAction();
+
+    [RelayCommand]
+    private void OpenAccountProfile() =>
+        requestOpenAccountProfileAction();
 
     [RelayCommand]
     private Task OpenPayment() =>

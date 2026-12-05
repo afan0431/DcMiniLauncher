@@ -126,7 +126,7 @@ public sealed class LoginWorkflowService
 
         return new LoginWorkflowResult
         {
-            GameLaunchContext  = new GameLaunchContext(loginResult, resolvedLoginState.Area, request.LoginAreas, resolvedLoginState.AccountType),
+            GameLaunchContext  = new GameLaunchContext(loginResult, resolvedLoginState.AccountType),
             IsAccountPersisted = isAccountPersisted,
             IsNewAccount       = isNewAccount
         };
@@ -195,7 +195,6 @@ public sealed class LoginWorkflowService
             SdoLoginAccount                    = oAuthLogin.InputUserID,
             WeGameLoginAccount                 = oAuthLogin.InputUserID,
             AccountType                        = resolvedLoginState.AccountType,
-            AreaName                           = resolvedLoginState.Area.AreaName,
             UserDefinedName                    = deviceProfileAccount?.UserDefinedName                    ?? null!,
             DeviceProfilePresetID              = deviceProfileAccount?.DeviceProfilePresetID              ?? string.Empty,
             DeviceProfileDynamicEnabled        = deviceProfileAccount?.DeviceProfileDynamicEnabled        ?? false,
@@ -315,7 +314,7 @@ public sealed class LoginWorkflowService
             Log.Information("[LoginWorkflow] 已恢复账号 {AccountID} 的登录会话", account.ID);
             return new LoginWorkflowResult
             {
-                GameLaunchContext  = new GameLaunchContext(loginResult, request.CurrentArea, request.LoginAreas, account.AccountType),
+                GameLaunchContext  = new GameLaunchContext(loginResult, account.AccountType),
                 IsAccountPersisted = true,
                 IsNewAccount       = false
             };

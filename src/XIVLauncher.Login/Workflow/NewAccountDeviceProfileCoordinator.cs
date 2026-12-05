@@ -37,8 +37,7 @@ internal sealed class NewAccountDeviceProfileCoordinator
         var pendingNewAccount = CreatePendingNewAccount
         (
             resolvedLoginState.Username,
-            resolvedLoginState.AccountType,
-            resolvedLoginState.Area
+            resolvedLoginState.AccountType
         );
 
         switch (request.Interaction.PromptNewAccountDeviceProfileChoice())
@@ -81,8 +80,7 @@ internal sealed class NewAccountDeviceProfileCoordinator
         var pendingNewAccount = CreatePendingNewAccount
         (
             resolvedLoginState.Username,
-            resolvedLoginState.AccountType,
-            resolvedLoginState.Area
+            resolvedLoginState.AccountType
         );
 
         switch (request.Interaction.PromptQRCodeDeviceProfileChoice())
@@ -132,7 +130,7 @@ internal sealed class NewAccountDeviceProfileCoordinator
 
         var oAuthLogin = loginResult.OAuthLogin;
         var pendingNewAccount = preparation.PendingNewAccount ??
-                                CreatePendingNewAccount(oAuthLogin.InputUserID, resolvedLoginState.AccountType, resolvedLoginState.Area);
+                                CreatePendingNewAccount(oAuthLogin.InputUserID, resolvedLoginState.AccountType);
 
         switch (request.Interaction.PromptNewAccountDeviceProfileChoice())
         {
@@ -163,13 +161,12 @@ internal sealed class NewAccountDeviceProfileCoordinator
         }
     }
 
-    private static XIVAccount CreatePendingNewAccount(string loginAccount, XIVAccountType accountType, LoginArea area) =>
+    private static XIVAccount CreatePendingNewAccount(string loginAccount, XIVAccountType accountType) =>
         new()
         {
             SdoLoginAccount             = loginAccount,
             WeGameLoginAccount          = loginAccount,
             AccountType                 = accountType,
-            AreaName                    = area.AreaName,
             DeviceProfilePresetID       = string.Empty,
             DeviceProfileDynamicEnabled = false,
             IsDeviceProfileRotation     = true,
@@ -182,7 +179,6 @@ internal sealed class NewAccountDeviceProfileCoordinator
             SdoLoginAccount                    = account.SdoLoginAccount,
             WeGameLoginAccount                 = account.WeGameLoginAccount,
             AccountType                        = account.AccountType,
-            AreaName                           = account.AreaName,
             UserDefinedName                    = account.UserDefinedName,
             DeviceProfilePresetID              = account.DeviceProfilePresetID,
             DeviceProfileDynamicEnabled        = true,
