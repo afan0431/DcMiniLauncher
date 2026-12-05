@@ -226,7 +226,6 @@ internal sealed class UiGameLaunchExtension
                     Channel                   = context.AccountType == XIVAccountType.WeGame ? GameRecordChannels.WE_GAME : GameRecordChannels.SDO,
                     AccountName               = userName,
                     AccountUserName           = userName,
-                    AreaName                  = context.Area.AreaName,
                     Dalamud                   = started.DalamudInjected,
                     DalamudRequested          = owner.settingsStore.Settings.Dalamud.Enabled,
                     RestartNoDalamud          = started.ForceNoDalamud,

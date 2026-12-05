@@ -1,20 +1,16 @@
 using System.Diagnostics;
-using Serilog;
 using XIVLauncher.InGame;
 
 namespace XIVLauncher.CatHost;
 
 /// <summary>
 ///     国际服自动进入角色的游戏一侧: 管道（<c>minilauncher-&lt;pid&gt;</c>）由注入游戏的游戏内模块开, 命令与应答和国服一致。
-///     与 <see cref="CatAutoEnterRealGame" /> 的区别: 自己不注入任何东西, 只连模块的管道; 没有大区（国际服一个入口）, 也没有服务器表、超域。
+///     与 <see cref="CatAutoEnterRealGame" /> 的区别: 自己不注入任何东西, 只连模块的管道; 没有服务器表。
 ///     管道闸与 <see cref="Release" /> 的语义和国服一致: 发命令时才占, 长时间等待前放开。
 ///     工作台靠这个类型在不在程序集里判断登录器支不支持国际服自动进入, 改名要同步改工作台外壳的探测。
 /// </summary>
 internal sealed class CatInternationalAutoEnter : ICatAutoEnterGame, IDisposable
 {
-    /// <summary>国际服只有一个入口, 没有可切换的大区; 给编排一个固定的名字</summary>
-    public const string AREA_NAME = "国际服";
-
     private const int PIPE_CONNECT_TIMEOUT_MS = 10_000;
 
     private readonly Process   process;
@@ -31,12 +27,6 @@ internal sealed class CatInternationalAutoEnter : ICatAutoEnterGame, IDisposable
     {
         this.process = process;
     }
-
-    /// <inheritdoc />
-    public string CurrentAreaName => AREA_NAME;
-
-    /// <inheritdoc />
-    public IReadOnlyList<string> AreaNames => [AREA_NAME];
 
     /// <inheritdoc />
     public int ProcessId => process.Id;
@@ -117,16 +107,6 @@ internal sealed class CatInternationalAutoEnter : ICatAutoEnterGame, IDisposable
     /// </summary>
     public Task<IReadOnlyList<CatAutoEnterWorld>> LoadWorldsAsync(CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<CatAutoEnterWorld>>([]);
-
-    /// <inheritdoc />
-    public Task<string?> SwitchAreaAsync(string areaName, CancellationToken cancellationToken) =>
-        Task.FromResult<string?>("国际服没有大区可以切换");
-
-    /// <inheritdoc />
-    public void AreaEntered(string areaName)
-    {
-        Log.Debug("[CatAutoEnter] 国际服角色已进入游戏, 不记大区");
-    }
 
     /// <inheritdoc />
     public Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken) =>

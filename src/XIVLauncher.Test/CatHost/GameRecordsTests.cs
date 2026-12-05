@@ -34,7 +34,6 @@ public sealed class GameRecordsTests : IDisposable
             Channel                   = "sdo",
             AccountName               = "acc",
             AccountUserName           = "acc",
-            AreaName                  = "陆行鸟",
             Dalamud                   = true,
             DalamudRequested          = true,
             RestartNoThirdPlugins     = true,

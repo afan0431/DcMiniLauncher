@@ -39,8 +39,6 @@ public sealed record GameRecord
     /// <summary>账号库里那一行的账号名, 接管时按它找行</summary>
     public required string AccountUserName { get; init; }
 
-    public string? AreaName { get; init; }
-
     /// <summary>本次启动是否注入了 Dalamud（决定接管后要不要盯崩溃处理器）</summary>
     public bool Dalamud { get; init; }
 

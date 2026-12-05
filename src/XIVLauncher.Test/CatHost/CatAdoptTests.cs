@@ -117,7 +117,6 @@ public sealed class CatAdoptTests : IDisposable
             Channel                   = GameRecordChannels.SDO,
             AccountName               = "acc",
             AccountUserName           = "acc",
-            AreaName                  = "陆行鸟",
             Dalamud                   = true,
             DalamudRequested          = true,
             RestartNoPlugins          = true,

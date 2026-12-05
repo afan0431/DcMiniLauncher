@@ -815,14 +815,13 @@ public sealed class CatWeGameAccountStore(CatAccounts accountManager) : ICatWeGa
 
         if (account == null)
         {
-            // 与界面版登录后新建的 WeGame 行相同: 开快速登录, 设备沿用共享设备; 大区留空, 由启动流程按上号请求填
+            // 与界面版登录后新建的 WeGame 行相同: 开快速登录, 设备沿用共享设备
             account = new XIVAccount
             {
                 QuickLoginEnabled  = true,
                 SdoLoginAccount    = userId,
                 WeGameLoginAccount = userId,
                 AccountType        = XIVAccountType.WeGame,
-                AreaName           = string.Empty,
                 UserDefinedName    = note ?? string.Empty,
                 SortOrder          = accountManager.ReadStoredAccounts().Count
             };

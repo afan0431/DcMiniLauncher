@@ -74,14 +74,11 @@ public sealed class CatInternationalAutoEnterTests : IDisposable
     #region 游戏一侧的固定行为
 
     [Fact]
-    public async Task HasOneAreaOnly_AndCannotSwitch_AndHasNoWorldTable()
+    public async Task HasNoWorldTable()
     {
         using var game = new CatInternationalAutoEnter(placeholder);
 
-        Assert.Equal([CatInternationalAutoEnter.AREA_NAME], game.AreaNames);
-        Assert.Equal(CatInternationalAutoEnter.AREA_NAME, game.CurrentAreaName);
         Assert.Empty(await game.LoadWorldsAsync(CancellationToken.None));
-        Assert.NotNull(await game.SwitchAreaAsync("别的大区", CancellationToken.None));
         Assert.Equal(placeholder.Id, game.ProcessId);
         Assert.Null(await game.AttachAsync(CancellationToken.None));
     }

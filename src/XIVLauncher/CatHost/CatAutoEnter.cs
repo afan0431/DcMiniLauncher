@@ -27,7 +27,7 @@ public enum CatAutoEnterOutcome
 }
 
 /// <summary>
-///     自动进入角色的编排要用到的游戏一侧: 模块通道、换大厅、服务器表、时钟。真实实现是 <see cref="CatAutoEnterRealGame" />, 测试里换成假的。
+///     自动进入角色的编排要用到的游戏一侧: 模块通道、服务器表、时钟。真实实现是 <see cref="CatAutoEnterRealGame" />, 测试里换成假的。
 ///     <see cref="IMiniModuleChannel.SendAsync" /> 在这里的约定: 需要时自己占闸、连管道; 管道被别的操作占着或连不上就抛异常。
 /// </summary>
 public interface ICatAutoEnterGame : IMiniModuleChannel
@@ -47,23 +47,8 @@ public interface ICatAutoEnterGame : IMiniModuleChannel
     /// <summary>游戏进程号（报职业等级用）; 不知道时为 0, 按当前守护的游戏算</summary>
     int ProcessId => 0;
 
-    /// <summary>游戏现在连着的大区名</summary>
-    string CurrentAreaName { get; }
-
-    /// <summary>全部大区名, 按列表顺序</summary>
-    IReadOnlyList<string> AreaNames { get; }
-
     /// <summary>服务器表（代号、中文名、所属大区）; 拿不到时返回空表</summary>
     Task<IReadOnlyList<CatAutoEnterWorld>> LoadWorldsAsync(CancellationToken cancellationToken);
-
-    /// <summary>
-    ///     只换大厅（现签票据, 不重新登录账号, 不下超域订单）, 发出「开始游戏」后返回; 返回 null 表示成功, 否则是失败原因。
-    ///     成功后 <see cref="CurrentAreaName" /> 变为新大区。
-    /// </summary>
-    Task<string?> SwitchAreaAsync(string areaName, CancellationToken cancellationToken);
-
-    /// <summary>角色已在这个大区进入游戏: 记下来, 下次启动和崩溃重启都从这个大区进</summary>
-    void AreaEntered(string areaName);
 
     /// <summary>等一段时间</summary>
     Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken);
@@ -95,7 +80,7 @@ public sealed class CatAutoEnterTimings
     /// <summary>点了「开始游戏」到进入选角界面最多等多久（大厅排队不算）</summary>
     public TimeSpan CharaSelectTimeout { get; init; } = TimeSpan.FromMinutes(2);
 
-    /// <summary>进入选角界面后, 角色列表为空时再等多久才认定这个大区没有角色</summary>
+    /// <summary>进入选角界面后, 角色列表为空时再等多久才认定这个号没有角色</summary>
     public TimeSpan CharaListSettle { get; init; } = TimeSpan.FromSeconds(10);
 
     /// <summary>游戏过了启动阶段之后, 界面状态连续读不出来最多容忍多久</summary>
@@ -147,7 +132,7 @@ public sealed class CatAutoEnterTimings
 
 /// <summary>
 ///     自动进入角色: 游戏起来后, 经标题、选角登录到指定角色并进入游戏。唯一的编排者 —— 游戏内模块一次只做一步,
-///     等待、判断、换大区都在这里; 对工作台只报阶段、角色列表、实际进入的角色和停手原因。
+///     等待、判断都在这里; 对工作台只报阶段、角色列表、实际进入的角色和停手原因。
 ///     任何一步出问题都停在当前界面交给人: 不关游戏、不重新登录账号。
 ///     工作台靠这个类型在不在程序集里判断登录器支不支持自动进入, 改名要同步改工作台外壳的探测。
 /// </summary>
@@ -395,7 +380,7 @@ public sealed class CatAutoEnter
             if (matches.Length > 1 && !string.IsNullOrWhiteSpace(target.HomeWorld))
                 matches = matches.Where(x => WorldMatches(target.HomeWorld.Trim(), x.HomeWorldCode, WorldName(worlds, x.HomeWorldCode))).ToArray();
 
-            // 给了名字却找不到时不猜: 要找的角色可能超域在别的大区, 这个大区里剩下的那一个不是它
+            // 给了名字却找不到时不猜: 列表里剩下的那一个不是它
             return matches.Length == 1 ? (matches[0], false) : (null, true);
         }
 
@@ -442,117 +427,65 @@ public sealed class CatAutoEnter
         worlds = await game.LoadWorldsAsync(cancellationToken).ConfigureAwait(false);
 
         // 2. 标题 → 开始游戏 → 选角界面
-        if (!await WaitForCharaSelectAsync(true, cancellationToken).ConfigureAwait(false))
+        if (!await WaitForCharaSelectAsync(cancellationToken).ConfigureAwait(false))
         {
             await WaitInWorldAsync(cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        var visitedAreas   = new HashSet<string>(StringComparer.Ordinal) { game.CurrentAreaName };
-        var followedTarget = false;
-        var wanted         = target;
+        // 3. 读这个号的全部角色（四个大区共用一个大厅, 选角列表里有所有大区的角色）
+        var (entries, listComplete) = await ReadCharactersAsync(cancellationToken).ConfigureAwait(false);
 
-        while (true)
+        if (entries.Count > 0 && ReadBilling)
+            await ReadBillingAsync(cancellationToken).ConfigureAwait(false);
+
+        if (entries.Count == 0)
+            throw new StopException(CatAutoEnterStopCodes.NO_CHARACTER, "这个号的选角界面里没有角色");
+
+        // 4. 定目标
+        var (entry, needsChoice) = Resolve(entries, target, worlds, listComplete);
+
+        if (!needsChoice)
+            reporter.Characters(false, entries.Select(ToInfo).ToArray());
+        else
         {
-            // 3. 读整个大区的角色
-            var (entries, listComplete) = await ReadCharactersAsync(cancellationToken).ConfigureAwait(false);
+            entry = await WaitForChoiceAsync(entries, cancellationToken).ConfigureAwait(false);
 
-            if (entries.Count > 0 && ReadBilling)
-                await ReadBillingAsync(cancellationToken).ConfigureAwait(false);
-
-            if (entries.Count == 0)
+            // 等的时候人自己在游戏里点角色进去了
+            if (entry == null)
             {
-                if (followedTarget)
-                    throw new StopException(CatAutoEnterStopCodes.SWITCH_AREA_FAILED, $"换到 {game.CurrentAreaName} 后选角界面没有角色");
-
-                // 角色全在别的大区（或新号）: 挨个大区找一遍
-                var next = game.AreaNames.FirstOrDefault(x => !visitedAreas.Contains(x))
-                           ?? throw new StopException(CatAutoEnterStopCodes.NO_CHARACTER, "这个号在各个大区的选角界面里都没有角色");
-
-                visitedAreas.Add(next);
-
-                if (!await SwitchAreaAsync(next, cancellationToken).ConfigureAwait(false))
-                    break;
-
-                continue;
+                await WaitInWorldAsync(cancellationToken).ConfigureAwait(false);
+                return;
             }
+        }
 
-            // 4. 定目标
-            var (entry, needsChoice) = Resolve(entries, wanted, worlds, listComplete);
+        if ((entry!.LoginFlags & LOGIN_FLAGS_BLOCKING) != 0)
+            throw new StopException(CatAutoEnterStopCodes.CHARACTER_LOCKED, $"角色 {entry.Name} 现在不能登录（被锁定、要改名或缺资料片, 标记 {entry.LoginFlags}）");
 
-            if (followedTarget && (entry == null || entry.ContentId != wanted.ContentId))
-                throw new StopException(CatAutoEnterStopCodes.SWITCH_AREA_FAILED, $"换到 {game.CurrentAreaName} 后选角列表里没有要登录的角色");
-
-            // 给了名字、这个大厅的列表里却没有它: 先去它原始服务器所在的大区找（启动大区可能不是它原始服务器所在的大区）。
-            // 原始大区的列表里一定有它 —— 超域出去了也在, 只是带「超域中」的标记, 后面会再跟过去。
-            if (needsChoice && !followedTarget && HomeAreaOfMissing(entries, wanted) is { } homeArea && visitedAreas.Add(homeArea))
+        // 5–6. 切服务器 → 选中 → 点进入 → 确认 → 排队; 被告知角色还没下线时等一会儿重新登录
+        for (var retry = 0;; retry++)
+        {
+            try
             {
-                Log.Information("[CatAutoEnter] {Area} 的选角列表里没有 {Name}, 去它的原始大区 {Home} 找", game.CurrentAreaName, wanted.Name, homeArea);
-
-                if (!await SwitchAreaAsync(homeArea, cancellationToken).ConfigureAwait(false))
-                    break;
-
-                continue;
+                await EnterAsync(entry, cancellationToken).ConfigureAwait(false);
+                break;
             }
-
-            if (!needsChoice)
-                reporter.Characters(false, entries.Select(ToInfo).ToArray());
-            else
+            catch (RetryEnterException notice) when (retry < timings.RelogDelays.Count)
             {
-                entry = await WaitForChoiceAsync(entries, cancellationToken).ConfigureAwait(false);
-
-                // 等的时候人自己在游戏里点角色进去了
-                if (entry == null)
-                    break;
+                var delay = timings.RelogDelays[retry];
+                Log.Information("[CatAutoEnter] {Name} 还没在服务器那边下线（{Notice}）, {Seconds:F0} 秒后第 {Retry} 次重新登录",
+                                entry.Name, notice.Message, delay.TotalSeconds, retry + 1);
+                SetStage(CatStages.ENTERING_WORLD);
+                await DelayAsync(delay, cancellationToken).ConfigureAwait(false);
             }
-
-            wanted = new CatAutoEnterTarget(entry!.Name, entry.HomeWorldCode, entry.ContentId);
-
-            // 角色超域在别的大区: 换到它所在大区的大厅再登录, 只换一次
-            if (AreaOf(entry) is { } awayArea)
+            catch (RetryEnterException notice)
             {
-                if (followedTarget)
-                    throw new StopException(CatAutoEnterStopCodes.SWITCH_AREA_FAILED, $"已经换过一次大区, 角色 {entry.Name} 仍显示在别的大区（{awayArea}）");
-
-                followedTarget = true;
-                visitedAreas.Add(awayArea);
-
-                if (!await SwitchAreaAsync(awayArea, cancellationToken).ConfigureAwait(false))
-                    break;
-
-                continue;
+                throw new StopException
+                (
+                    CatAutoEnterStopCodes.LOBBY_ERROR,
+                    $"重新登录 {timings.RelogDelays.Count} 次后游戏仍提示角色没有下线: {notice.Message}"
+                );
             }
-
-            if ((entry.LoginFlags & LOGIN_FLAGS_BLOCKING) != 0)
-                throw new StopException(CatAutoEnterStopCodes.CHARACTER_LOCKED, $"角色 {entry.Name} 现在不能登录（被锁定、要改名或缺资料片, 标记 {entry.LoginFlags}）");
-
-            // 5–6. 切服务器 → 选中 → 点进入 → 确认 → 排队; 被告知角色还没下线时等一会儿重新登录
-            for (var retry = 0;; retry++)
-            {
-                try
-                {
-                    await EnterAsync(entry, cancellationToken).ConfigureAwait(false);
-                    break;
-                }
-                catch (RetryEnterException notice) when (retry < timings.RelogDelays.Count)
-                {
-                    var delay = timings.RelogDelays[retry];
-                    Log.Information("[CatAutoEnter] {Name} 还没在服务器那边下线（{Notice}）, {Seconds:F0} 秒后第 {Retry} 次重新登录",
-                                    entry.Name, notice.Message, delay.TotalSeconds, retry + 1);
-                    SetStage(CatStages.ENTERING_WORLD);
-                    await DelayAsync(delay, cancellationToken).ConfigureAwait(false);
-                }
-                catch (RetryEnterException notice)
-                {
-                    throw new StopException
-                    (
-                        CatAutoEnterStopCodes.LOBBY_ERROR,
-                        $"重新登录 {timings.RelogDelays.Count} 次后游戏仍提示角色没有下线: {notice.Message}"
-                    );
-                }
-            }
-
-            break;
         }
 
         // 7. 进入游戏
@@ -560,14 +493,14 @@ public sealed class CatAutoEnter
     }
 
     /// <summary>
-    ///     等到选角界面。<paramref name="clickStart" /> 为真时自己在标题界面点「开始游戏」（换大厅那套步骤已经点过就传假）。
+    ///     等到选角界面, 途中自己在标题界面点「开始游戏」。
     ///     返回 false 表示游戏已经在世界里了（有人手动进去了）。
     /// </summary>
-    private async Task<bool> WaitForCharaSelectAsync(bool clickStart, CancellationToken cancellationToken)
+    private async Task<bool> WaitForCharaSelectAsync(CancellationToken cancellationToken)
     {
         var stage    = CurrentStage ?? CatStages.ENTERING_LOBBY;
-        var clicked  = !clickStart;
-        var deadline = game.Elapsed + (clicked ? timings.CharaSelectTimeout : timings.TitleTimeout);
+        var clicked  = false;
+        var deadline = game.Elapsed + timings.TitleTimeout;
         var queueing = false;
 
         while (true)
@@ -696,7 +629,7 @@ public sealed class CatAutoEnter
     }
 
     /// <summary>
-    ///     读整个大区的角色。Complete 为假表示列表里有模块读不准的条目（不是空位）, 这份列表不能当作「这个号的全部角色」
+    ///     读这个号的全部角色。Complete 为假表示列表里有模块读不准的条目（不是空位）, 这份列表不能当作「这个号的全部角色」
     /// </summary>
     private async Task<(IReadOnlyList<CharaSelectReader.Entry> Entries, bool Complete)> ReadCharactersAsync(CancellationToken cancellationToken)
     {
@@ -712,8 +645,7 @@ public sealed class CatAutoEnter
                 Remember(snapshot.Entries);
                 Log.Information
                 (
-                    "[CatAutoEnter] {Area} 的角色: {Characters}",
-                    game.CurrentAreaName,
+                    "[CatAutoEnter] 选角列表里的角色: {Characters}",
                     string.Join(" | ", snapshot.Entries.Select(x => $"{x.Name}@{x.HomeWorldCode} cid={x.ContentId} 现在={x.CurrentWorldCode} 标记={x.LoginFlags}"))
                 );
 
@@ -731,49 +663,16 @@ public sealed class CatAutoEnter
                 if (snapshot.Where != CatModuleReplies.WHERE_CHARA_SELECT)
                     throw new StopException(CatAutoEnterStopCodes.TIMEOUT, $"读选角列表时游戏已经不在选角界面（{snapshot.Where}）");
 
-                // 有条目但一个都读不准: 不是「这个大区没有角色」, 别据此去别的大区找
+                // 有条目但一个都读不准: 不是「这个号没有角色」
                 if (snapshot.Invalid > 0)
                     throw new StopException(CatAutoEnterStopCodes.MODULE_UNAVAILABLE, $"选角列表里的 {snapshot.Invalid} 个角色都读不准: {CatModuleReplies.FirstLine(response)}");
 
-                Log.Information("[CatAutoEnter] {Area} 的选角界面没有角色", game.CurrentAreaName);
+                Log.Information("[CatAutoEnter] 选角界面没有角色");
                 return ([], true);
             }
 
             await DelayAsync(timings.Poll, cancellationToken).ConfigureAwait(false);
         }
-    }
-
-    /// <summary>
-    ///     只换大厅并等到选角界面。返回 false 表示游戏已经在世界里了。
-    /// </summary>
-    private async Task<bool> SwitchAreaAsync(string areaName, CancellationToken cancellationToken)
-    {
-        // 这期间有人自己进了游戏: 不换（换大厅要先回标题, 那会把他登出去）
-        if (await ReadLobbyAsync("换大区前看界面", cancellationToken).ConfigureAwait(false) is { Where: CatModuleReplies.WHERE_IN_GAME })
-            return false;
-
-        SetStage(CatStages.SWITCHING_AREA);
-        Log.Information("[CatAutoEnter] 换到 {Area} 的大厅", areaName);
-
-        string? error;
-
-        try
-        {
-            error = await game.SwitchAreaAsync(areaName, cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex) when (!game.HasExited)
-        {
-            error = ex.Message;
-        }
-
-        if (error != null)
-            throw new StopException(CatAutoEnterStopCodes.SWITCH_AREA_FAILED, $"换到 {areaName} 没有成功: {error}");
-
-        return await WaitForCharaSelectAsync(false, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -787,8 +686,8 @@ public sealed class CatAutoEnter
             (
                 CatAutoEnterStopCodes.CHARACTER_NOT_FOUND,
                 string.IsNullOrWhiteSpace(target.Name)
-                    ? $"{game.CurrentAreaName} 的选角列表里定不了要登录哪个角色"
-                    : $"{game.CurrentAreaName} 的选角列表里没有角色 {target.Name}"
+                    ? "选角列表里定不了要登录哪个角色"
+                    : $"选角列表里没有角色 {target.Name}"
             );
         }
 
@@ -1052,7 +951,6 @@ public sealed class CatAutoEnter
             if (who is { Loaded: true })
             {
                 ReportEntered(who);
-                game.AreaEntered(game.CurrentAreaName);
                 return;
             }
 
@@ -1190,42 +1088,6 @@ public sealed class CatAutoEnter
             entry.DcTraveling,
             (entry.LoginFlags & LOGIN_FLAGS_BLOCKING) == 0
         );
-
-    /// <summary>
-    ///     角色超域在别的大区时返回那个大区名; 就在当前大区（或没在超域）返回 null。以选角列表为准, 不查超域订单
-    /// </summary>
-    private string? AreaOf(CharaSelectReader.Entry entry)
-    {
-        if (!entry.DcTraveling)
-            return null;
-
-        var world = worlds.FirstOrDefault(x => WorldMatches(entry.CurrentWorldCode, x.Code, null))
-                    ?? throw new StopException
-                    (
-                        CatAutoEnterStopCodes.SWITCH_AREA_FAILED,
-                        $"角色 {entry.Name} 正在超域, 但查不到它所在的服务器 {entry.CurrentWorldCode} 属于哪个大区"
-                    );
-
-        return string.Equals(world.AreaName, game.CurrentAreaName, StringComparison.Ordinal) ? null : world.AreaName;
-    }
-
-    /// <summary>
-    ///     要找的角色（给了名字和原始服务器）不在这份列表里时, 返回它原始服务器所在的大区; 列表里有同名的、没给全、或查不到大区时返回 null
-    /// </summary>
-    private string? HomeAreaOfMissing(IReadOnlyList<CharaSelectReader.Entry> entries, CatAutoEnterTarget wanted)
-    {
-        if (string.IsNullOrWhiteSpace(wanted.Name) || string.IsNullOrWhiteSpace(wanted.HomeWorld))
-            return null;
-
-        var name = wanted.Name.Trim();
-
-        if (entries.Any(x => string.Equals(x.Name, name, StringComparison.Ordinal)))
-            return null;
-
-        var home = wanted.HomeWorld.Trim();
-
-        return worlds.FirstOrDefault(x => WorldMatches(home, x.Code, x.Name))?.AreaName;
-    }
 
     private void Remember(IReadOnlyList<CharaSelectReader.Entry> entries)
     {

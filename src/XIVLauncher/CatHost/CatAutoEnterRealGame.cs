@@ -1,12 +1,10 @@
 using System.Diagnostics;
-using Serilog;
 using XIVLauncher.InGame;
-using XIVLauncher.Login.Models;
 
 namespace XIVLauncher.CatHost;
 
 /// <summary>
-///     自动进入角色的真实游戏一侧: 注入并连上游戏内模块, 换大厅用 <see cref="InGameLobbyService" /> 的那套步骤。
+///     自动进入角色的真实游戏一侧: 注入并连上游戏内模块。
 ///     管道和闸（按进程号）只在发命令时占着, <see cref="Release" /> 后别的操作才用得了模块。
 ///     不自动进入角色的游戏读职业等级（<see cref="CatLevelWatch" />）也用它注入和通话。
 /// </summary>
@@ -14,11 +12,8 @@ internal sealed class CatAutoEnterRealGame : ICatAutoEnterGame, IDisposable
 {
     private const int PIPE_CONNECT_TIMEOUT_MS = 10_000;
 
-    private readonly Process                   process;
-    private readonly Func<Task<string>>        refreshSessionId;
-    private readonly IReadOnlyList<LoginArea>  areas;
-    private readonly Action<string>            areaEntered;
-    private readonly Stopwatch                 clock = Stopwatch.StartNew();
+    private readonly Process   process;
+    private readonly Stopwatch clock = Stopwatch.StartNew();
 
     private MiniModuleClient? module;
     private IDisposable?      gate;
@@ -27,21 +22,8 @@ internal sealed class CatAutoEnterRealGame : ICatAutoEnterGame, IDisposable
     ///     创建
     /// </summary>
     /// <param name="process">游戏进程</param>
-    /// <param name="refreshSessionId">现取一张登录票据（换大厅用）</param>
-    /// <param name="areas">大区列表（含各大区的主机名）</param>
-    /// <param name="currentAreaName">游戏启动时连的大区</param>
-    /// <param name="areaEntered">角色在某个大区进入游戏后调用</param>
-    public CatAutoEnterRealGame(Process process, Func<Task<string>> refreshSessionId, IReadOnlyList<LoginArea> areas, string currentAreaName, Action<string> areaEntered)
-    {
-        this.process          = process;
-        this.refreshSessionId = refreshSessionId;
-        this.areas            = areas;
-        this.areaEntered      = areaEntered;
-        CurrentAreaName       = currentAreaName;
-    }
-
-    /// <inheritdoc />
-    public string CurrentAreaName { get; private set; }
+    public CatAutoEnterRealGame(Process process) =>
+        this.process = process;
 
     /// <inheritdoc />
     public int ProcessId => process.Id;
@@ -57,9 +39,6 @@ internal sealed class CatAutoEnterRealGame : ICatAutoEnterGame, IDisposable
     ///     模块已经在了（带 Minion 的上号已按完整模式注过）就照旧
     /// </summary>
     public bool ReadOnlyModule { get; init; }
-
-    /// <inheritdoc />
-    public IReadOnlyList<string> AreaNames => areas.Select(x => x.AreaName).ToArray();
 
     /// <inheritdoc />
     public TimeSpan Elapsed => clock.Elapsed;
@@ -134,39 +113,6 @@ internal sealed class CatAutoEnterRealGame : ICatAutoEnterGame, IDisposable
     /// <inheritdoc />
     public Task<IReadOnlyList<CatAutoEnterWorld>> LoadWorldsAsync(CancellationToken cancellationToken) =>
         Task.FromResult(CatWorlds.All);
-
-    /// <inheritdoc />
-    public async Task<string?> SwitchAreaAsync(string areaName, CancellationToken cancellationToken)
-    {
-        var area = areas.FirstOrDefault(x => string.Equals(x.AreaName, areaName, StringComparison.Ordinal));
-
-        if (area == null)
-            return $"大区列表里没有 {areaName}";
-
-        // 换大厅的步骤全程走本对象的通道: 闸和管道由这里占着
-        var result = await new InGameLobbyService(refreshSessionId)
-                           .SwitchLoginAreaAsync(this, process.Id, area, null, cancellationToken)
-                           .ConfigureAwait(false);
-
-        if (!result.Ok)
-            return result.Message;
-
-        CurrentAreaName = area.AreaName;
-        return null;
-    }
-
-    /// <inheritdoc />
-    public void AreaEntered(string areaName)
-    {
-        try
-        {
-            areaEntered(areaName);
-        }
-        catch (Exception ex)
-        {
-            Log.Warning(ex, "[CatAutoEnter] 记录角色所在大区失败");
-        }
-    }
 
     /// <inheritdoc />
     public Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken) =>

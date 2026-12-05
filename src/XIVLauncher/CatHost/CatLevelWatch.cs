@@ -273,7 +273,7 @@ internal sealed class CatDutyReader
 ///     不自动进入角色的盛趣 / WeGame 游戏（含接管来的）: 等游戏窗口、注入游戏内模块（已在就跳过; 失败隔
 ///     <see cref="CatAutoEnterTimings.AttachRetryInterval" /> 再试, 最多 <see cref="CatAutoEnterTimings.AttachAttempts" /> 次）, 之后每隔
 ///     <see cref="CatAutoEnterTimings.ObserveInterval" /> 先看当前角色（WHOAMI, 角色变了报 game.character）再读全部职业等级与是否在副本中。
-///     自动进入角色的游戏在 <see cref="CatAutoEnter.ObserveAsync" /> 里做同样的事。管道被别的操作（换大区等）占着时跳过这一次; 游戏退出或取消即结束
+///     自动进入角色的游戏在 <see cref="CatAutoEnter.ObserveAsync" /> 里做同样的事。管道被别的操作占着时跳过这一次; 游戏退出或取消即结束
 /// </summary>
 internal sealed class CatLevelWatch(ICatAutoEnterGame game, ICatLaunchReporter reporter, CatAutoEnterTimings? timings = null)
 {

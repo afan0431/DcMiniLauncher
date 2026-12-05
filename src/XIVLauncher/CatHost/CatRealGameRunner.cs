@@ -80,6 +80,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     private DirectoryInfo          gamePath       = null!;
     private DeviceProfileSnapshot  device         = null!;
     private GameLaunchContext      context        = null!;
+    private GameServerEndpoint     serverEndpoint = null!;
     private CatLocalApiHost?       localApi;
     private string?                quickKey;
     private string?                weGameToken;
@@ -205,7 +206,6 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
             record.DalamudRequested,
             adoptRequest.MinionCard,
             adoptRequest.CrashDialogTimeoutSeconds,
-            record.AreaName,
             record.Channel == GameRecordChannels.WE_GAME ? XIVAccountType.WeGame : XIVAccountType.Sdo,
             false,
             null,
@@ -282,7 +282,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     }
 
     /// <summary>
-    ///     接管前的准备: 按守护记录找回账号、设备、大区, 用记录里的 TGT/guid 重建登录刷新（不重新登录）,
+    ///     接管前的准备: 按守护记录找回账号、设备, 用记录里的 TGT/guid 重建登录刷新（不重新登录）,
     ///     本机接口绑回原守护进程用的端口, 把守护者改成本进程。返回游戏进程。
     /// </summary>
     private async Task<FFXIVProcess> PrepareAdoptAsync(CatAdoptRequest adoptRequest, ICatLaunchReporter reporter, CancellationToken cancellationToken)
@@ -321,17 +321,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         device = CatDeviceProfiles.Resolve(accountManager, account, out _)
                  ?? throw new CatLaunchException(CatCodes.AUTHORIZATION_REQUIRED, "这个号开了独立设备, 但账号库里找不到它的设备信息");
 
-        var areas = await LoadAreasAsync(cancellationToken).ConfigureAwait(false);
-
-        // 账号库里的大区会随游戏内换大区更新, 比启动时写进记录的新
-        var area = ResolveArea(areas, account.AreaName, null, x => x.AreaName, out _)
-                   ?? ResolveArea(areas, record.AreaName, null, x => x.AreaName, out _);
-
-        if (area == null)
-        {
-            area = areas[0];
-            reporter.Log("warning", $"账号库和守护记录里都没有能用的大区, 崩溃重开时按列表第一个「{area.AreaName}」启动");
-        }
+        serverEndpoint = await LoadServerEndpointAsync(cancellationToken).ConfigureAwait(false);
 
         // 崩溃重开换票据用的凭证: 先用记录里的 TGT/guid（不算登录）, 过期了再用快速登录凭证 / WeGame 令牌
         var tgt   = await DecryptOrNullAsync(record.Tgt).ConfigureAwait(false);
@@ -343,7 +333,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         else
             quickKey = await DecryptOrNullAsync(accountManager.HasUnavailableSecrets(account) ? null : account.SdoQuickLoginSecret).ConfigureAwait(false);
 
-        context = new GameLaunchContext(new LoginResult { State = LoginState.Ok, OAuthLogin = oauth }, area, areas, request.Platform);
+        context = new GameLaunchContext(new LoginResult { State = LoginState.Ok, OAuthLogin = oauth }, request.Platform);
 
         localApi = new CatLocalApiHost(jobs);
 
@@ -514,7 +504,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     {
         var process      = launched.UnderlyingProcess;
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var game = new CatAutoEnterRealGame(process, RefreshSessionIdAsync, context.Areas, context.Area.AreaName, RememberEnteredArea)
+        var game = new CatAutoEnterRealGame(process)
         {
             AdoptedGame    = adopted,
             ReadOnlyModule = adopted ? CatModuleInjection.ReadOnlyForAdopt(false) : CatModuleInjection.ReadOnlyForLaunch(false, request.Minion)
@@ -560,7 +550,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     {
         var process      = launched.UnderlyingProcess;
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var game = new CatAutoEnterRealGame(process, RefreshSessionIdAsync, context.Areas, context.Area.AreaName, RememberEnteredArea)
+        var game = new CatAutoEnterRealGame(process)
         {
             AdoptedGame    = true,
             ReadOnlyModule = CatModuleInjection.ReadOnlyForAdopt(true)
@@ -868,43 +858,25 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         if (account.IsDeviceProfileRotation)
             reporter.Log("warning", "这个号开着「定期自动更换设备」: 无界面启动不会换设备, 但界面版到期会换, 换了就要客户重新验证; 请在 DcMiniLauncher 账号设备设置里关掉");
 
-        // 只登录: 登录成功即可, 不定大区（不回写账号库）、不开本机接口
+        // 只登录: 登录成功即可, 不取服务器入口、不开本机接口
         if (request.AuthOnly)
         {
             await LoginWithSavedCredentialAsync(reporter, cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        var areas = await LoadAreasAsync(cancellationToken).ConfigureAwait(false);
-        var area  = ResolveArea(areas, account.AreaName, request.AreaName, x => x.AreaName, out var fromRequest);
-
-        if (area == null && fromRequest)
-            throw new CatLaunchException(CatCodes.LAUNCH_FAILED, $"资料里的大区「{request.AreaName}」不在盛趣的大区列表里, 请核对任务资料");
-
-        if (area == null)
-        {
-            area = areas[0];
-            reporter.Log("warning", $"账号库和上号请求都没有这个号的大区, 按列表第一个「{area.AreaName}」启动");
-        }
-        else if (fromRequest && !string.Equals(account.AreaName, area.AreaName, StringComparison.Ordinal))
-        {
-            // 账号库记的和资料不一样（或没记）: 按资料启动并记下来, 界面版也以它为起点
-            if (!string.IsNullOrEmpty(account.AreaName))
-                Log.Information("[CatHost] 账号库记的大区是 {Saved}, 按资料里的 {Area} 启动", account.AreaName, area.AreaName);
-
-            account.AreaName = area.AreaName;
-            accountManager.Save(account);
-        }
+        // 四个大区共用一个服务器入口, 不再选大区
+        serverEndpoint = await LoadServerEndpointAsync(cancellationToken).ConfigureAwait(false);
 
         // 本机监听提供 /cat/job、/cat/progress、/cat/snapshot（Cat 上号自动开工）
         localApi = new CatLocalApiHost(jobs);
 
         var loginResult = await LoginWithSavedCredentialAsync(reporter, cancellationToken).ConfigureAwait(false);
 
-        context = new GameLaunchContext(loginResult, area, areas, request.Platform);
+        context = new GameLaunchContext(loginResult, request.Platform);
 
         await localApi.StartAsync().ConfigureAwait(false);
-        Log.Information("[CatHost] 本机接口端口 {Port}, 大区 {Area}", LocalApiPort, area.AreaName);
+        Log.Information("[CatHost] 本机接口端口 {Port}, 大厅 {Lobby}", LocalApiPort, serverEndpoint.LobbyHost);
         UpdateJobAvailability();
     }
 
@@ -946,26 +918,18 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
             throw new CatLaunchException(CatCodes.GAME_UPDATE_REQUIRED, "游戏有待安装的补丁, 请先在 DcMiniLauncher 界面里更新游戏");
     }
 
-    private static async Task<LoginArea[]> LoadAreasAsync(CancellationToken cancellationToken)
+    /// <summary>取游戏服务器入口（大厅、GM、存档主机）; 四个大区共用一个</summary>
+    private static async Task<GameServerEndpoint> LoadServerEndpointAsync(CancellationToken cancellationToken)
     {
-        LoginArea[] areas;
-
         try
         {
-            areas = await LoginArea.Get().ConfigureAwait(false);
+            return await GameServerEndpoint.ResolveAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            Log.Error(ex, "[CatHost] 获取大区列表失败");
-            throw new CatLaunchException(CatLoginFailures.ToCode(CatLoginFailures.Classify(ex), CatCodes.LAUNCH_FAILED), $"获取大区列表失败: {ex.Message}");
+            Log.Error(ex, "[CatHost] 获取服务器信息失败");
+            throw new CatLaunchException(CatLoginFailures.ToCode(CatLoginFailures.Classify(ex), CatCodes.LAUNCH_FAILED), $"获取服务器信息失败: {ex.Message}");
         }
-
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (areas.Length == 0)
-            throw new CatLaunchException(CatCodes.LAUNCH_FAILED, "获取大区列表失败: 列表为空");
-
-        return areas;
     }
 
     #endregion
@@ -1232,32 +1196,6 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     }
 
     /// <summary>
-    ///     换大厅前现取一张登录票据: 先用 TGT 换（不算登录）; 登录信息已过期、或手里没有 TGT 时, 用快速登录凭证（WeGame 号用 WeGame 令牌）重新登录一次
-    /// </summary>
-    private async Task<string> RefreshSessionIdAsync()
-    {
-        var oauth = context.LoginResult.OAuthLogin;
-
-        if (oauth is { TGT.Length: > 0, GUID.Length: > 0 })
-        {
-            try
-            {
-                var sessionId = await new LoginChannelContext(oauth.DeviceProfile ?? device).GetSessionIDAsync(oauth.TGT, oauth.GUID).ConfigureAwait(false);
-                redactor.Register(sessionId);
-                return sessionId;
-            }
-            catch (LoginException ex) when (ex.ErrorCode == (int)LoginExceptionCode.OutdatedLoginInfo && CanRefreshByLogin)
-            {
-                Log.Information("[CatHost] 换大厅: TGT 已过期, 用{Credential}重新登录", request.IsWeGame ? " WeGame 令牌" : "快速登录凭证");
-            }
-        }
-        else if (!CanRefreshByLogin)
-            throw new InvalidOperationException("登录信息已过期, 手里没有能重新登录的凭证");
-
-        return await RefreshSessionIdByQuickLoginAsync().ConfigureAwait(false);
-    }
-
-    /// <summary>
     ///     起游戏前现取一次性票据: 先用 TGT 换（不算登录）; 崩溃重启时 TGT 可能已过期, 换不到再用快速登录凭证（WeGame 号用 WeGame 令牌）刷新一次
     /// </summary>
     private async Task EnsureFreshSessionIdAsync(bool isRestart)
@@ -1437,40 +1375,6 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         }
 
         return false;
-    }
-
-    /// <summary>
-    ///     选启动大区: 上号请求带的（任务资料）优先; 请求没带时用账号库记的; 请求带了却对不上, 或都没有时返回 null。
-    ///     账号库记的是游戏里最后一次换到的大区（标题画面选大区、超域都会改它）, 不代表角色所在的大区;
-    ///     角色超域在别的大区时由自动进入按选角列表的「超域中」标记跟过去
-    /// </summary>
-    internal static T? ResolveArea<T>(IReadOnlyList<T> areas, string? savedAreaName, string? requestedAreaName, Func<T, string?> nameOf, out bool fromRequest)
-        where T : class
-    {
-        fromRequest = !string.IsNullOrEmpty(requestedAreaName);
-
-        if (fromRequest)
-            return areas.FirstOrDefault(x => string.Equals(nameOf(x), requestedAreaName, StringComparison.Ordinal));
-
-        return string.IsNullOrEmpty(savedAreaName)
-                   ? null
-                   : areas.FirstOrDefault(x => string.Equals(nameOf(x), savedAreaName, StringComparison.Ordinal));
-    }
-
-    private void SyncArea(string areaName)
-    {
-        var matched = context?.Areas.FirstOrDefault(x => string.Equals(x.AreaName, areaName, StringComparison.Ordinal));
-
-        if (matched == null)
-        {
-            Log.Warning("[CatHost] 当前登录上下文中不存在大区 {AreaName}, 忽略同步请求", areaName);
-            return;
-        }
-
-        account.AreaName = areaName;
-        accountManager.Save(account);
-        context!.Area = matched;
-        Log.Information("[CatHost] 已同步启动大区为 {AreaName} (ID={AreaID})", areaName, matched.AreaID);
     }
 
     #endregion
@@ -1668,7 +1572,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     /// <summary>等到连得上这个号的大厅（TCP 连一下就断开）; 连不上的原因变了才记一条</summary>
     private async Task WaitLobbyReachableAsync(ICatLaunchReporter reporter, CancellationToken token)
     {
-        var    host = context.Area.AreaLobby;
+        var    host = serverEndpoint.LobbyHost;
         string? last = null;
 
         while (true)
@@ -2086,7 +1990,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     {
         var process      = launched.UnderlyingProcess;
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(startToken);
-        var game         = new CatAutoEnterRealGame(process, RefreshSessionIdAsync, context.Areas, context.Area.AreaName, RememberEnteredArea);
+        var game         = new CatAutoEnterRealGame(process);
         var flow         = new CatAutoEnter(game, reporter, target ?? new CatAutoEnterTarget(request.CharacterName, request.CharacterHomeWorld, autoEnter?.EnteredContentId)) { ReadBilling = true };
         var token        = cancellation.Token;
 
@@ -2161,15 +2065,6 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
 
         if (!process.HasExited && !IsCloseRequested)
             reporter.Stage(flow.CurrentStage ?? CatStages.RUNNING);
-    }
-
-    /// <summary>
-    ///     角色换了大区才进的游戏: 把账号库和本次启动的大区改成它（换大厅本身不回写）, 下次启动、崩溃重启都从那里进
-    /// </summary>
-    private void RememberEnteredArea(string areaName)
-    {
-        if (!string.Equals(context.Area.AreaName, areaName, StringComparison.Ordinal))
-            SyncArea(areaName);
     }
 
     /// <summary>
@@ -2251,11 +2146,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
                 StartGame,
                 oauthLogin.SessionID,
                 oauthLogin.SndaID,
-                context.Area.AreaID,
-                context.Area.AreaLobby,
-                context.Area.AreaGM,
-                context.Area.AreaConfigUpload,
-                Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(context.Areas))),
+                serverEndpoint,
                 settings.Game.AdditionalLaunchArgs,
                 gamePath,
                 settings.Game.EncryptArgumentsV2,
@@ -2366,7 +2257,6 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
                 Channel                   = request.IsWeGame ? GameRecordChannels.WE_GAME : GameRecordChannels.SDO,
                 AccountName               = request.AccountName,
                 AccountUserName           = account.UserName,
-                AreaName                  = context.Area.AreaName,
                 Dalamud                   = dalamudOk,
                 DalamudRequested          = request.Dalamud,
                 RestartNoDalamud          = options.ForceNoDalamud,

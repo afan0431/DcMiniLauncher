@@ -824,7 +824,6 @@ public sealed class CatWeGameLoginCaptureTests
 
         var saved = library.Reopen().FindAccount(USER_ID, XIVAccountType.WeGame)!;
         Assert.Equal("老王 QQ123456", saved.UserDefinedName);
-        Assert.Equal("initial-area", saved.AreaName);
         Assert.Equal(TOKEN, await library.Manager.Decrypt(saved.WeGameQuickLoginSecret));
     }
 
@@ -961,8 +960,7 @@ public sealed class CatWeGameLoginCaptureTests
             AccountType        = type,
             SdoLoginAccount    = userName,
             WeGameLoginAccount = userName,
-            UserDefinedName    = note,
-            AreaName           = "initial-area"
+            UserDefinedName    = note
         };
         account.GenerateID();
         return account;

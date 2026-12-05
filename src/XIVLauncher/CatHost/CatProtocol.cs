@@ -467,7 +467,7 @@ public sealed record CatRemoteHookParams
 }
 
 /// <summary>
-///     launch 参数; areaName = 资料里的大区名（如 豆豆柴）, 账号库没记这个号的大区时用它;
+///     launch 参数;
 ///     platform = 渠道, 见 <see cref="CatPlatforms" />, 不带按盛趣;
 ///     password = 国际服的 Square Enix 账号密码（国际服必填, 其它渠道带了也不用）;
 ///     weGameLogin = WeGame 号在本机没有可用的登录信息时, 拉起 WeGame 等员工在窗口里登录（只能用于 weGame 渠道, 不带按 false）;
@@ -487,7 +487,6 @@ public sealed record CatLaunchParams
     bool             Dalamud,
     CatMinionParams? Minion,
     int?             CrashDialogTimeoutSeconds = null,
-    string?          AreaName                  = null,
     string?          Platform                  = null,
     string?          Password                  = null,
     bool?            WeGameLogin               = null,
@@ -507,7 +506,7 @@ public sealed record CatLaunchParams
     /// </summary>
     public override string ToString() =>
         $"CatLaunchParams {{ OperationId = {OperationId}, AccountName = {AccountName}, Dalamud = {Dalamud}, Minion = {Minion}, " +
-        $"CrashDialogTimeoutSeconds = {CrashDialogTimeoutSeconds}, AreaName = {AreaName}, Platform = {Platform}, Password = {(Password == null ? "(无)" : "***")}, " +
+        $"CrashDialogTimeoutSeconds = {CrashDialogTimeoutSeconds}, Platform = {Platform}, Password = {(Password == null ? "(无)" : "***")}, " +
         $"WeGameLogin = {WeGameLogin}, WeGameScan = {WeGameScan}, Character = {Character}, AutoEnter = {AutoEnter}, " +
         $"WeGameToken = {(WeGameToken == null ? "(无)" : "***")}, WeGameAccountId = {WeGameAccountId}, AuthOnly = {AuthOnly}, " +
         $"RemoteHook = {(RemoteHook == null ? "(无)" : "***")}, FormerAccountNames = {(FormerAccountNames == null ? "(无)" : string.Join(",", FormerAccountNames))} }}";

@@ -23,7 +23,6 @@ public sealed record CatLaunchRequest
     bool           Dalamud,
     CatMinionLaunch? MinionCard,
     int            CrashDialogTimeoutSeconds = CatProtocol.DEFAULT_CRASH_DIALOG_TIMEOUT_SECONDS,
-    string?        AreaName                  = null,
     XIVAccountType Platform                  = XIVAccountType.Sdo,
     bool           IsInternational           = false,
     CatSecret?     Password                  = null,
@@ -677,7 +676,6 @@ public sealed class CatLaunchHost : ICatRpcHandler, ICatLaunchReporter
                 parameters.Dalamud,
                 minionCard,
                 parameters.CrashDialogTimeoutSeconds ?? CatProtocol.DEFAULT_CRASH_DIALOG_TIMEOUT_SECONDS,
-                string.IsNullOrWhiteSpace(parameters.AreaName) ? null : parameters.AreaName.Trim(),
                 channel == CatPlatform.WeGame ? XIVAccountType.WeGame : XIVAccountType.Sdo,
                 isInternational,
                 // 国际服必带密码; WeGame 号带了密码就留着（接了硬件键鼠时用它自动输入, 否则不碰）; 盛趣号的密码一律丢掉
@@ -782,7 +780,6 @@ public sealed class CatLaunchHost : ICatRpcHandler, ICatLaunchReporter
             record.DalamudRequested,
             minionCard,
             timeoutSeconds,
-            record.AreaName,
             record.Channel == InGame.GameRecordChannels.WE_GAME ? XIVAccountType.WeGame : XIVAccountType.Sdo,
             false,
             null,

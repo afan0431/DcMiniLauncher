@@ -94,7 +94,6 @@ public sealed class CatUiGuardTests : IDisposable
                 Channel                   = GameRecordChannels.SDO,
                 AccountName               = "acc",
                 AccountUserName           = "acc",
-                AreaName                  = "陆行鸟",
                 Dalamud                   = true,
                 DalamudRequested          = true,
                 DcTravelPort              = 51234,

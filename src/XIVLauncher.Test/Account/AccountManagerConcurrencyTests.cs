@@ -78,19 +78,19 @@ public sealed class AccountManagerConcurrencyTests : IDisposable
         second.Save(secondAlpha);
 
         // 第一个实例保存其它行，再改同一行的其它列
-        Find(first, "beta").AreaName = "beta-area";
+        Find(first, "beta").UserDefinedName = "beta-note";
         first.Save();
 
         var firstAlpha = Find(first, "alpha");
-        firstAlpha.AreaName = "alpha-area";
+        firstAlpha.UserDefinedName = "alpha-note";
         first.Save(firstAlpha);
 
         var reloaded      = CreateManager();
         var reloadedAlpha = Find(reloaded, "alpha");
         Assert.Equal("new-secret",         reloadedAlpha.SdoQuickLoginSecret);
         Assert.Equal(secondPreset.ID,      reloadedAlpha.DeviceProfilePresetID);
-        Assert.Equal("alpha-area",         reloadedAlpha.AreaName);
-        Assert.Equal("beta-area",          Find(reloaded, "beta").AreaName);
+        Assert.Equal("alpha-note",         reloadedAlpha.UserDefinedName);
+        Assert.Equal("beta-note",          Find(reloaded, "beta").UserDefinedName);
 
         // 保存时内存中的旧值也一并刷新为数据库中的新值
         Assert.Equal("new-secret", firstAlpha.SdoQuickLoginSecret);
@@ -250,8 +250,7 @@ public sealed class AccountManagerConcurrencyTests : IDisposable
             AccountType        = XIVAccountType.Sdo,
             SdoLoginAccount    = userName,
             WeGameLoginAccount = string.Empty,
-            UserDefinedName    = string.Empty,
-            AreaName           = "initial-area"
+            UserDefinedName    = string.Empty
         };
         account.GenerateID();
         return account;

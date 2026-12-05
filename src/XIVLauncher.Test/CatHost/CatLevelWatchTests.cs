@@ -681,10 +681,6 @@ public sealed class CatLevelWatchTests
 
         public int ProcessId => 4242;
 
-        public string CurrentAreaName => "陆行鸟";
-
-        public IReadOnlyList<string> AreaNames => ["陆行鸟"];
-
         public TimeSpan Elapsed => elapsed;
 
         public Task<string?> AttachAsync(CancellationToken cancellationToken)
@@ -719,13 +715,6 @@ public sealed class CatLevelWatchTests
                     new CatAutoEnterWorld("LaNuoXiYa", "拉诺西亚", "陆行鸟")
                 ]
             );
-
-        public Task<string?> SwitchAreaAsync(string areaName, CancellationToken cancellationToken) =>
-            Task.FromResult<string?>("不支持");
-
-        public void AreaEntered(string areaName)
-        {
-        }
 
         public async Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken)
         {

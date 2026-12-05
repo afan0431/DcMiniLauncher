@@ -13,7 +13,6 @@ public sealed class CatAutoEnterTests
 
     private const string AREA_HOME  = "陆行鸟";
     private const string AREA_OTHER = "莫古力";
-    private const string AREA_THIRD = "猫小胖";
 
     private static CharaSelectReader.Entry Chara(string contentId, string name, string homeWorld = "LaNuoXiYa", string? currentWorld = null, byte flags = 0) =>
         new(contentId, 0, flags, WorldId(currentWorld ?? homeWorld), WorldId(homeWorld), name, currentWorld ?? homeWorld, homeWorld);
@@ -30,7 +29,7 @@ public sealed class CatAutoEnterTests
     private static (FakeAutoEnterGame Game, RecordingReporter Reporter) Setup(params CharaSelectReader.Entry[] homeCharacters)
     {
         var game = new FakeAutoEnterGame();
-        game.Characters[AREA_HOME] = [.. homeCharacters];
+        game.Characters = [.. homeCharacters];
         return (game, new RecordingReporter());
     }
 
@@ -59,8 +58,6 @@ public sealed class CatAutoEnterTests
         Assert.Equal("12", flow.EnteredContentId);
         Assert.Equal(CatStages.IN_WORLD, flow.CurrentStage);
         Assert.True(flow.EnteredWorld.IsCompletedSuccessfully);
-        Assert.Equal([AREA_HOME], game.EnteredAreas);
-        Assert.Empty(game.Switched);
 
         var entered = Assert.Single(reporter.EnteredCharacters);
         Assert.Equal("红玉海", entered.HomeWorldName);
@@ -172,102 +169,37 @@ public sealed class CatAutoEnterTests
     }
 
     [Fact]
-    public async Task TargetNotInThisLobby_GoesToItsHomeAreaInsteadOfAsking()
+    public async Task TargetTravelling_EntersStraightFromTheList_WithoutSwitchingLobby()
     {
-        // 账号库记的大区是上次超域留下的: 这个大厅里只有一个做客的角色, 要找的角色在它的原始大区
-        var (game, reporter) = Setup(Chara("11", "访客", "BaiYinXiang", "LaNuoXiYa", 16));
-        game.Characters[AREA_THIRD] = [Chara("12", "小紫", "ZiShuiZhanQiao")];
-
-        var flow    = new CatAutoEnter(game, reporter, new CatAutoEnterTarget("小紫", "ZiShuiZhanQiao"));
-        var outcome = await flow.RunAsync(CancellationToken.None).WaitAsync(Timeout);
-
-        Assert.Equal(CatAutoEnterOutcome.InWorld, outcome);
-        Assert.Equal([AREA_THIRD], game.Switched);
-        Assert.Equal("12", flow.EnteredContentId);
-        Assert.DoesNotContain(reporter.Entries, x => x.StartsWith("characters:choose", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task TargetTravellingInAnotherArea_SwitchesLobbyOnce_ThenEnters()
-    {
+        // 四个大区共用一个大厅: 超域中的角色也在同一个选角列表里, 直接进
         var travelling = Chara("11", "小白", "LaNuoXiYa", "BaiYinXiang", 16);
         var (game, reporter) = Setup(travelling, Chara("12", "小黑"));
-        game.Characters[AREA_OTHER] = [travelling];
 
         var flow    = new CatAutoEnter(game, reporter, new CatAutoEnterTarget("小白", "LaNuoXiYa"));
         var outcome = await flow.RunAsync(CancellationToken.None).WaitAsync(Timeout);
 
         Assert.Equal(CatAutoEnterOutcome.InWorld, outcome);
-        Assert.Equal([AREA_OTHER], game.Switched);
-        Assert.Equal([AREA_OTHER], game.EnteredAreas);
         Assert.Equal
         (
-            ["stage:enteringLobby", "characters:auto:2", "stage:switchingArea", "characters:auto:1", "stage:enteringWorld", "character:小白@LaNuoXiYa", "stage:inWorld"],
+            ["stage:enteringLobby", "characters:auto:2", "stage:enteringWorld", "character:小白@LaNuoXiYa", "stage:inWorld"],
             Entries(reporter)
         );
+        Assert.Equal("11", flow.EnteredContentId);
 
         var listed = reporter.CharacterLists.First().Characters.Single(x => x.ContentId == "11");
         Assert.True(listed.Travelling);
         Assert.Equal("白银乡", listed.CurrentWorldName);
-
-        var entered = Assert.Single(reporter.EnteredCharacters);
-        Assert.Equal("BaiYinXiang", entered.CurrentWorld);
-        Assert.Equal("LaNuoXiYa", entered.HomeWorld);
     }
 
     [Fact]
-    public async Task TargetStillElsewhereAfterOneSwitch_StopsInsteadOfSwitchingAgain()
-    {
-        var travelling = Chara("11", "小白", "LaNuoXiYa", "BaiYinXiang", 16);
-        var (game, reporter) = Setup(travelling);
-
-        // 换过去之后那边的列表里它仍显示在第三个大区
-        game.Characters[AREA_OTHER] = [Chara("11", "小白", "LaNuoXiYa", "ZiShuiZhanQiao", 16)];
-
-        var outcome = await new CatAutoEnter(game, reporter, new CatAutoEnterTarget("小白", null)).RunAsync(CancellationToken.None).WaitAsync(Timeout);
-
-        Assert.Equal(CatAutoEnterOutcome.Stopped, outcome);
-        Assert.Equal([AREA_OTHER], game.Switched);
-        Assert.Contains("stopped:switchAreaFailed", reporter.Entries);
-        Assert.Equal("stage:running", reporter.Entries.Last());
-    }
-
-    [Fact]
-    public async Task SwitchingLobbyFails_StopsWithTheReason()
-    {
-        var (game, reporter) = Setup(Chara("11", "小白", "LaNuoXiYa", "BaiYinXiang", 16));
-        game.SwitchError = "没能取到新的登录票据";
-
-        var outcome = await new CatAutoEnter(game, reporter, new CatAutoEnterTarget("小白", null)).RunAsync(CancellationToken.None).WaitAsync(Timeout);
-
-        Assert.Equal(CatAutoEnterOutcome.Stopped, outcome);
-        Assert.Contains("stopped:switchAreaFailed", reporter.Entries);
-        Assert.Contains(reporter.Messages, x => x.Contains("没能取到新的登录票据", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task EmptyList_LooksThroughOtherAreas_AndEntersWhereTheCharacterIs()
-    {
-        var (game, reporter) = Setup();
-        game.Characters[AREA_THIRD] = [Chara("21", "小白", "ZiShuiZhanQiao")];
-
-        var outcome = await new CatAutoEnter(game, reporter, new CatAutoEnterTarget("小白", null)).RunAsync(CancellationToken.None).WaitAsync(Timeout);
-
-        Assert.Equal(CatAutoEnterOutcome.InWorld, outcome);
-        Assert.Equal([AREA_OTHER, AREA_THIRD], game.Switched);
-        Assert.Equal([AREA_THIRD], game.EnteredAreas);
-    }
-
-    [Fact]
-    public async Task NoCharacterInAnyArea_StopsWithNoCharacter()
+    public async Task EmptyList_StopsWithNoCharacter()
     {
         var (game, reporter) = Setup();
 
         var outcome = await new CatAutoEnter(game, reporter, new CatAutoEnterTarget("小白", null)).RunAsync(CancellationToken.None).WaitAsync(Timeout);
 
         Assert.Equal(CatAutoEnterOutcome.Stopped, outcome);
-        Assert.Equal([AREA_OTHER, AREA_THIRD], game.Switched);
-        Assert.Equal(["stage:enteringLobby", "stage:switchingArea", "stopped:noCharacter", "stage:running"], Entries(reporter));
+        Assert.Equal(["stage:enteringLobby", "stopped:noCharacter", "stage:running"], Entries(reporter));
     }
 
     [Fact]
@@ -439,7 +371,7 @@ public sealed class CatAutoEnterTests
     }
 
     [Fact]
-    public async Task ListWithOnlyUnreadableEntries_StopsInsteadOfSearchingOtherAreas()
+    public async Task ListWithOnlyUnreadableEntries_Stops()
     {
         var (game, reporter) = Setup();
         game.InvalidEntries = 2;
@@ -448,30 +380,6 @@ public sealed class CatAutoEnterTests
 
         Assert.Equal(CatAutoEnterOutcome.Stopped, outcome);
         Assert.Contains("stopped:moduleUnavailable", reporter.Entries);
-        Assert.Empty(game.Switched);
-    }
-
-    [Fact]
-    public async Task SomeoneEntersInGameBeforeTheLobbySwitch_IsNotLoggedOut()
-    {
-        var travelling = Chara("11", "小白", "LaNuoXiYa", "BaiYinXiang", 16);
-        var (game, reporter) = Setup(travelling, Chara("12", "小黑"));
-
-        // 读完角色列表之后、换大厅之前, 有人自己双击 12 进了游戏
-        game.Intercept = command =>
-        {
-            if (command == "CHARAS")
-                game.EnterAfterNextReply = "12";
-
-            return null;
-        };
-
-        var outcome = await new CatAutoEnter(game, reporter, new CatAutoEnterTarget("小白", null)).RunAsync(CancellationToken.None).WaitAsync(Timeout);
-
-        Assert.Equal(CatAutoEnterOutcome.InWorld, outcome);
-        Assert.Empty(game.Switched);
-        Assert.DoesNotContain("stage:switchingArea", reporter.Entries);
-        Assert.Contains("character:小黑@LaNuoXiYa", reporter.Entries);
     }
 
     [Fact]
@@ -1239,22 +1147,11 @@ public sealed class CatAutoEnterTests
 
         public volatile string Where = "title";
 
-        public Dictionary<string, List<CharaSelectReader.Entry>> Characters { get; } = new()
-        {
-            [AREA_HOME]  = [],
-            [AREA_OTHER] = [],
-            [AREA_THIRD] = []
-        };
+        public List<CharaSelectReader.Entry> Characters { get; set; } = [];
 
         public List<string> Commands { get; } = [];
 
-        public List<string> Switched { get; } = [];
-
-        public List<string> EnteredAreas { get; } = [];
-
         public string? AttachError { get; set; }
-
-        public string? SwitchError { get; set; }
 
         public bool ShowConfirm { get; set; } = true;
 
@@ -1292,10 +1189,6 @@ public sealed class CatAutoEnterTests
 
         public bool HasExited { get; set; }
 
-        public string CurrentAreaName { get; set; } = AREA_HOME;
-
-        public IReadOnlyList<string> AreaNames => [AREA_HOME, AREA_OTHER, AREA_THIRD];
-
         public TimeSpan Elapsed
         {
             get
@@ -1308,7 +1201,7 @@ public sealed class CatAutoEnterTests
         public void EnterWorld(string contentId)
         {
             lock (sync)
-                inWorld = Characters.Values.SelectMany(x => x).First(x => x.ContentId == contentId);
+                inWorld = Characters.First(x => x.ContentId == contentId);
 
             Where = "ingame";
         }
@@ -1324,23 +1217,9 @@ public sealed class CatAutoEnterTests
                     new CatAutoEnterWorld("LaNuoXiYa", "拉诺西亚", AREA_HOME),
                     new CatAutoEnterWorld("HongYuHai", "红玉海", AREA_HOME),
                     new CatAutoEnterWorld("BaiYinXiang", "白银乡", AREA_OTHER),
-                    new CatAutoEnterWorld("ZiShuiZhanQiao", "紫水栈桥", AREA_THIRD)
+                    new CatAutoEnterWorld("ZiShuiZhanQiao", "紫水栈桥", AREA_OTHER)
                 ]
             );
-
-        public Task<string?> SwitchAreaAsync(string areaName, CancellationToken cancellationToken)
-        {
-            Switched.Add(areaName);
-
-            if (SwitchError != null)
-                return Task.FromResult<string?>(SwitchError);
-
-            CurrentAreaName = areaName;
-            Where           = "charaselect";
-            return Task.FromResult<string?>(null);
-        }
-
-        public void AreaEntered(string areaName) => EnteredAreas.Add(areaName);
 
         public async Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken)
         {
@@ -1385,7 +1264,7 @@ public sealed class CatAutoEnterTests
 
         private string Reply(string command)
         {
-            var list = Characters[CurrentAreaName];
+            var list = Characters;
 
             switch (command)
             {
