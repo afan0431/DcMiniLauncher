@@ -49,7 +49,10 @@ public enum CatWeGameAccountMatch
     ByNote,
 
     /// <summary>不止一行的备注里写着请求的号, 不知道该用哪一行</summary>
-    AmbiguousNote
+    AmbiguousNote,
+
+    /// <summary>记在请求带的客户游戏账号下的那一行（见 <see cref="ICatWeGameBindings" />）</summary>
+    ByCatAccount
 }
 
 /// <summary>
@@ -893,7 +896,9 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
             Screen     = new CatWeGameRealScreen(new CatZxingQrCodec()),
             // 接了 CH9329 硬件键鼠时, QQ 账号密码方式的号就地自动输入账号密码（没接会自动找不到、退回员工手动）
             Keyboard   = new CatHid9329(),
-            Foreground = new CatWeGameRealForeground()
+            Foreground = new CatWeGameRealForeground(),
+            // WeGame 号与 Cat 客户游戏账号的对应, 与账号库放在同一个数据目录
+            Bindings   = CatWeGameBindings.ForRoaming(AppRuntime.Paths.RoamingPath)
         };
         weGameRow   = await weGameLogin.FindRowAsync(request, reporter, cancellationToken).ConfigureAwait(false);
 
@@ -1346,6 +1351,16 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         }
 
         return null;
+    }
+
+    /// <summary>
+    ///     备注是不是写着这个号: 纯数字的号按备注里有一段数字与它完全相等算, 别的按备注整串相同算（规则同 <see cref="ResolveWeGameAccount{T}" />）
+    /// </summary>
+    internal static bool NoteMentions(string? note, string requestedName)
+    {
+        var requested = requestedName.Trim();
+        return requested.Length > 0
+               && (requested.All(char.IsAsciiDigit) ? NoteMentionsNumber(note, requested) : string.Equals(note?.Trim(), requested, StringComparison.Ordinal));
     }
 
     /// <summary>

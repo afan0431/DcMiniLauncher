@@ -291,6 +291,195 @@ public sealed class CatWeGameLoginCaptureTests
         Assert.Equal("654321", store.Rows.Single().Note);
     }
 
+    #region 按 Cat 客户游戏账号认
+
+    private const string CAT_ACCOUNT   = "a383cefa-6e84-4063-9cb5-a5b8af18cf06";
+    private const string OTHER_ACCOUNT = "11111111-2222-3333-4444-555555555555";
+    private const string OTHER_USER    = "10000000000000009";
+
+    private readonly FakeBindings bindings = new();
+
+    private CatWeGameLoginCapture CreateBound() =>
+        new(environment, store, redactor) { Bindings = bindings };
+
+    private static CatLaunchRequest ForAccount(bool weGameLogin) =>
+        Request(weGameLogin) with { CatAccountId = CAT_ACCOUNT };
+
+    [Fact]
+    public async Task RowBoundToTheGameAccount_IsUsed_EvenThoughItsNoteIsAnOldNumber()
+    {
+        // 账号写错过: 备注是旧号, 但这一行记在这个客户游戏账号下
+        store.Add(USER_ID, "654321", "saved-token-EEEE");
+        bindings.Map[USER_ID] = CAT_ACCOUNT;
+        var capture = CreateBound();
+
+        var row = await capture.FindRowAsync(ForAccount(true), reporter, CancellationToken.None);
+        await capture.LoginAsync(ForAccount(true), row, reporter, LoginOk, CancellationToken.None);
+
+        Assert.Equal(USER_ID, row.UserName);
+        Assert.Equal(["saved-token-EEEE"], loginTokens);
+        Assert.Equal(0, environment.CaptureCount);
+    }
+
+    [Fact]
+    public async Task OldRowFoundByNote_GetsBoundToTheGameAccount()
+    {
+        store.Add(USER_ID, "老王 " + REQUESTED, "saved-token-EEEE");
+
+        var row = await CreateBound().FindRowAsync(ForAccount(false), reporter, CancellationToken.None);
+
+        Assert.Equal(USER_ID, row.UserName);
+        Assert.Equal(CAT_ACCOUNT, bindings.Map[USER_ID]);
+    }
+
+    [Fact]
+    public async Task Captured_IsBoundToTheGameAccount()
+    {
+        environment.Result = new WeGameCaptureResult(USER_ID, TOKEN);
+
+        await CreateBound().FindRowAsync(ForAccount(true), reporter, CancellationToken.None);
+
+        Assert.Equal((USER_ID, TOKEN, (string?)REQUESTED), store.Saved.Single());
+        Assert.Equal(CAT_ACCOUNT, bindings.Map[USER_ID]);
+    }
+
+    [Fact]
+    public async Task CapturedUserOfThisGameAccount_WithAnOldNote_IsSaved_AndTheNoteFollows()
+    {
+        // 这一行没存令牌, 客户扫码登进来的就是记在这个客户游戏账号下的那个号
+        store.Add(USER_ID, "654321", null);
+        bindings.Map[USER_ID] = CAT_ACCOUNT;
+        environment.Result = new WeGameCaptureResult(USER_ID, TOKEN);
+        var capture = CreateBound();
+
+        var row = await capture.FindRowAsync(ForAccount(true), reporter, CancellationToken.None);
+        await capture.LoginAsync(ForAccount(true), row, reporter, LoginOk, CancellationToken.None);
+
+        Assert.Equal([TOKEN], loginTokens);
+        Assert.Equal(REQUESTED, store.Rows.Single().Note);
+    }
+
+    [Fact]
+    public async Task CapturedUserBoundToAnotherGameAccount_IsRefused()
+    {
+        store.Add(USER_ID, "654321", null);
+        bindings.Map[USER_ID] = OTHER_ACCOUNT;
+        environment.Result = new WeGameCaptureResult(USER_ID, TOKEN);
+
+        var ex = await Assert.ThrowsAsync<CatLaunchException>(() => CreateBound().FindRowAsync(ForAccount(true), reporter, CancellationToken.None));
+
+        Assert.Equal(CatCodes.WE_GAME_ACCOUNT_MISMATCH, ex.Code);
+        Assert.Empty(store.Saved);
+        Assert.Equal(OTHER_ACCOUNT, bindings.Map[USER_ID]);
+    }
+
+    [Fact]
+    public async Task CustomerSwitchedToAnotherQq_ScanIsTakenAndRebound()
+    {
+        // 这个客户游戏账号原来对着 OTHER_USER（备注是旧 QQ）, Cat 里改成了新 QQ, 客户扫的是新号
+        store.Add(OTHER_USER, "654321", null);
+        bindings.Map[OTHER_USER] = CAT_ACCOUNT;
+        environment.Result = new WeGameCaptureResult(USER_ID, TOKEN);
+        var capture = CreateBound();
+
+        var row    = await capture.FindRowAsync(ForAccount(true), reporter, CancellationToken.None);
+        var result = await capture.LoginAsync(ForAccount(true), row, reporter, LoginOk, CancellationToken.None);
+
+        Assert.Equal("ok:" + TOKEN, result);
+        Assert.Equal((USER_ID, TOKEN, (string?)REQUESTED), store.Saved.Single());
+        Assert.Equal(CAT_ACCOUNT, bindings.Map[USER_ID]);
+        Assert.False(bindings.Map.ContainsKey(OTHER_USER));
+    }
+
+    [Fact]
+    public async Task SameNumber_DifferentWeGameAccountLoggedIn_IsStillRefused()
+    {
+        // Cat 里的号没变, 登进来的却是另一个 WeGame 号: 登错了号, 不换绑
+        store.Add(OTHER_USER, REQUESTED, null);
+        bindings.Map[OTHER_USER] = CAT_ACCOUNT;
+        environment.Result = new WeGameCaptureResult(USER_ID, TOKEN);
+        var capture = CreateBound();
+        var row     = await capture.FindRowAsync(ForAccount(true), reporter, CancellationToken.None);
+
+        var ex = await Assert.ThrowsAsync<CatLaunchException>(() => capture.LoginAsync(ForAccount(true), row, reporter, LoginOk, CancellationToken.None));
+
+        Assert.Equal(CatCodes.WE_GAME_ACCOUNT_MISMATCH, ex.Code);
+        Assert.Empty(store.Saved);
+        Assert.Equal(CAT_ACCOUNT, bindings.Map[OTHER_USER]);
+    }
+
+    [Fact]
+    public async Task HandedOffTokenOfThisGameAccount_IsTaken_EvenIfTheRowsNoteIsAnotherNumber()
+    {
+        // 服务器按客户游戏账号取的令牌: 本机那一行备注是旧号、也没记过客户游戏账号, 照样收下, 备注改成现在的号
+        store.Add(USER_ID, "654321", "old-token-FFFF");
+        var request = Handoff(false) with { CatAccountId = CAT_ACCOUNT };
+
+        var row = await CreateBound().FindRowAsync(request, reporter, CancellationToken.None);
+
+        Assert.Equal(USER_ID, row.UserName);
+        Assert.Equal(HANDED, store.Tokens[USER_ID]);
+        Assert.Equal(REQUESTED, store.Rows.Single().Note);
+        Assert.Equal(CAT_ACCOUNT, bindings.Map[USER_ID]);
+    }
+
+    [Fact]
+    public async Task HandedOffTokenForAUserOfAnotherGameAccount_IsNotUsed()
+    {
+        store.Add(USER_ID, "654321", "old-token-FFFF");
+        bindings.Map[USER_ID] = OTHER_ACCOUNT;
+
+        await Assert.ThrowsAsync<CatLaunchException>(() => CreateBound().FindRowAsync(Handoff(false) with { CatAccountId = CAT_ACCOUNT }, reporter, CancellationToken.None));
+
+        Assert.Equal("old-token-FFFF", store.Tokens[USER_ID]);
+    }
+
+    [Fact]
+    public void FileBindings_MapBothWays_AndOneGameAccountKeepsOneUser()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "cat-bindings-" + Guid.NewGuid().ToString("N"));
+
+        try
+        {
+            var files = new CatWeGameBindings(dir);
+            files.Bind(USER_ID, CAT_ACCOUNT.ToUpperInvariant());
+            Assert.Equal(CAT_ACCOUNT, files.AccountOf(USER_ID));
+            Assert.Equal(USER_ID, files.UserOf(CAT_ACCOUNT));
+
+            files.Bind(OTHER_USER, CAT_ACCOUNT);
+            Assert.Null(files.AccountOf(USER_ID));
+            Assert.Equal(OTHER_USER, files.UserOf(CAT_ACCOUNT));
+
+            files.Bind("..\\evil", CAT_ACCOUNT);
+            files.Bind(USER_ID, "not-a-guid");
+            Assert.Single(Directory.GetFiles(dir));
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, true);
+        }
+    }
+
+    private sealed class FakeBindings : ICatWeGameBindings
+    {
+        public Dictionary<string, string> Map { get; } = new(StringComparer.Ordinal);
+
+        public string? AccountOf(string userId) => Map.GetValueOrDefault(userId);
+
+        public string? UserOf(string catAccountId) => Map.FirstOrDefault(x => x.Value == catAccountId).Key;
+
+        public void Bind(string userId, string catAccountId)
+        {
+            foreach (var other in Map.Where(x => x.Value == catAccountId && x.Key != userId).Select(x => x.Key).ToArray())
+                Map.Remove(other);
+
+            Map[userId] = catAccountId;
+        }
+    }
+
+    #endregion
+
     [Theory]
     [InlineData("1074519575", "1074519475", "1074519575", "1074519475")]
     [InlineData("QQ 1074519575 小号", "1074519475", "1074519575", "QQ 1074519475 小号")]

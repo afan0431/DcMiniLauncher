@@ -110,6 +110,11 @@ public sealed class CatWeGameLoginCapture(ICatWeGameLoginEnvironment environment
     /// <summary>本次是否在 WeGame 里登录取到了新的登录信息</summary>
     public bool Captured => capturedToken != null;
 
+    /// <summary>
+    ///     WeGame 号与 Cat 客户游戏账号的对应; launch 带了客户游戏账号时先按它找行、登录后记下, 为 null 时只按账号名和备注认
+    /// </summary>
+    public ICatWeGameBindings? Bindings { get; init; }
+
     /// <summary>拉起 WeGame 后等员工登录的上限</summary>
     public TimeSpan LoginTimeout { get; init; } = TimeSpan.FromMinutes(10);
 
@@ -156,15 +161,21 @@ public sealed class CatWeGameLoginCapture(ICatWeGameLoginEnvironment environment
     public async Task<CatWeGameRow> FindRowAsync(CatLaunchRequest request, ICatLaunchReporter reporter, CancellationToken cancellationToken)
     {
         var rows = await ApplyHandedOffTokenAsync(request).ConfigureAwait(false) ?? store.ListRows();
-        var row  = CatRealGameRunner.ResolveWeGameAccount(rows, request.AccountName, x => x.UserName, x => x.Note, out var match);
+        var row  = ResolveRow(rows, request, out var match);
 
         switch (match)
         {
+            case CatWeGameAccountMatch.ByCatAccount:
+                Log.Information("[CatHost] 按客户游戏账号找到 WeGame 号: 请求的号={Requested}, 账号库里的账号名={UserName}", request.AccountName, row!.UserName);
+                return row;
+
             case CatWeGameAccountMatch.ByName:
+                BindIfUnbound(row!, request);
                 return row!;
 
             case CatWeGameAccountMatch.ByNote:
                 Log.Information("[CatHost] 按备注找到 WeGame 号: 请求的号={Requested}, 账号库里的账号名={UserName}", request.AccountName, row!.UserName);
+                BindIfUnbound(row, request);
                 return row;
 
             case CatWeGameAccountMatch.AmbiguousNote:
@@ -180,6 +191,60 @@ public sealed class CatWeGameLoginCapture(ICatWeGameLoginEnvironment environment
                     $"DcMiniLauncher 账号库里没有这个 WeGame 号：先在这台电脑的 DcMiniLauncher 界面版里登录一次，并把这个号的备注填上客户的 QQ 号或手机号（{request.AccountName}）"
                 );
         }
+    }
+
+    /// <summary>
+    ///     找请求指的那一行: launch 带了客户游戏账号、且它记着的 WeGame 号在账号库里时就是那一行; 否则按账号名、备注找
+    ///     （<see cref="CatRealGameRunner.ResolveWeGameAccount{T}" />）, 但找到的那一行记在别的客户游戏账号下时不算
+    /// </summary>
+    private CatWeGameRow? ResolveRow(IReadOnlyList<CatWeGameRow> rows, CatLaunchRequest request, out CatWeGameAccountMatch match)
+    {
+        if (request.CatAccountId is { } account && Bindings?.UserOf(account) is { } userId
+            && rows.FirstOrDefault(x => string.Equals(x.UserName, userId, StringComparison.Ordinal)) is { } boundRow)
+        {
+            match = CatWeGameAccountMatch.ByCatAccount;
+            return boundRow;
+        }
+
+        var row = CatRealGameRunner.ResolveWeGameAccount(rows, request.AccountName, x => x.UserName, x => x.Note, out match);
+
+        if (row != null && request.CatAccountId is { } wanted && Bindings?.AccountOf(row.UserName) is { } other && other != wanted)
+        {
+            Log.Warning("[CatHost] 按号 {Requested} 找到的 WeGame 用户号 {UserId} 记在客户游戏账号 {Other} 下, 不是这次的 {Account}, 不用它", request.AccountName, row.UserName, other, wanted);
+            match = CatWeGameAccountMatch.None;
+            return null;
+        }
+
+        return row;
+    }
+
+    /// <summary>按账号名或备注找到的旧行还没记过客户游戏账号: 补记上, 之后改账号也认得</summary>
+    private void BindIfUnbound(CatWeGameRow row, CatLaunchRequest request)
+    {
+        if (request.CatAccountId != null && Bindings != null && Bindings.AccountOf(row.UserName) == null)
+            Bind(row.UserName, request);
+    }
+
+    /// <summary>把这个 WeGame 用户号记到 launch 带的客户游戏账号下（没带不记）</summary>
+    private void Bind(string userId, CatLaunchRequest request)
+    {
+        if (request.CatAccountId is not { } account || Bindings == null || Bindings.AccountOf(userId) == account)
+            return;
+
+        Bindings.Bind(userId, account);
+        Log.Information("[CatHost] 已把 WeGame 用户号 {UserId} 记到客户游戏账号 {Account} 下（现在的号 {Requested}）", userId, account, request.AccountName);
+    }
+
+    /// <summary>
+    ///     这一行的备注要改成什么: 写的是这个号以前用过的账号名时把旧号换成现在的; 这一行就是这个客户的号（<paramref name="ours" />）而备注没写现在的号时整个换成现在的号;
+    ///     都不是返回 null（不改）
+    /// </summary>
+    private static string? RenamedNote(CatWeGameRow row, CatLaunchRequest request, bool ours)
+    {
+        var requested = request.AccountName.Trim();
+
+        return CatRealGameRunner.RenamedWeGameNote(row.Note, requested, request.FormerAccountNames)
+               ?? (ours && !CatRealGameRunner.NoteMentions(row.Note, requested) ? requested : null);
     }
 
     /// <summary>
@@ -265,8 +330,9 @@ public sealed class CatWeGameLoginCapture(ICatWeGameLoginEnvironment environment
         try
         {
             var rows  = store.ReloadRows();
-            var bound = CatRealGameRunner.ResolveWeGameAccount(rows, requested, x => x.UserName, x => x.Note, out var match);
+            var bound = ResolveRow(rows, request, out var match);
             var owned = rows.FirstOrDefault(x => string.Equals(x.UserName, userId, StringComparison.Ordinal));
+            var ownedAccount = owned != null ? Bindings?.AccountOf(owned.UserName) : null;
 
             if (match == CatWeGameAccountMatch.AmbiguousNote)
             {
@@ -274,18 +340,28 @@ public sealed class CatWeGameLoginCapture(ICatWeGameLoginEnvironment environment
                 return null;
             }
 
-            if (bound != null && !string.Equals(bound.UserName, userId, StringComparison.Ordinal))
+            // 下发的用户号记在别的客户游戏账号下: 不是这个客户的号
+            if (request.CatAccountId != null && ownedAccount != null && ownedAccount != request.CatAccountId)
+            {
+                Log.Warning("[CatHost] 下发的 WeGame 用户号 {UserId} 记在客户游戏账号 {Other} 下, 不是这次的 {Account}, 不用工作台下发的登录信息", userId, ownedAccount, request.CatAccountId);
+                return null;
+            }
+
+            // 带了客户游戏账号时, 服务器是按这个客户游戏账号取的令牌: 它对着别的 WeGame 号就换过来（客户换了号）, 备注对不上就改成现在的号
+            var trusted = request.CatAccountId != null;
+
+            if (!trusted && bound != null && !string.Equals(bound.UserName, userId, StringComparison.Ordinal))
             {
                 Log.Warning("[CatHost] 账号库里 {Requested} 对着 WeGame 用户号 {Bound}, 不是下发的 {UserId}, 不用工作台下发的登录信息", requested, bound.UserName, userId);
                 return null;
             }
 
-            // 备注写的是这个号以前用过的账号名时（工作台里改过账号）跟着改成现在的
-            var renamed = owned != null && bound == null ? CatRealGameRunner.RenamedWeGameNote(owned.Note, requested, request.FormerAccountNames) : null;
+            var ours    = owned != null && (ReferenceEquals(owned, bound) || (trusted && ownedAccount == request.CatAccountId));
+            var renamed = owned != null && (ours || trusted || !ReferenceEquals(owned, bound)) ? RenamedNote(owned, request, ours || trusted) : null;
 
             if (renamed != null)
-                Log.Information("[CatHost] WeGame 用户号 {UserId} 的备注 {Note} 是这个号改账号前的号, 改成 {Renamed}", userId, owned!.Note, renamed);
-            else if (owned != null && bound == null && !string.IsNullOrWhiteSpace(owned.Note))
+                Log.Information("[CatHost] WeGame 用户号 {UserId} 的备注 {Note} 改成 {Renamed}", userId, owned!.Note, renamed);
+            else if (owned != null && bound == null && !string.IsNullOrWhiteSpace(owned.Note) && !CatRealGameRunner.NoteMentions(owned.Note, requested))
             {
                 Log.Warning("[CatHost] WeGame 用户号 {UserId} 的备注是 {Note}, 对不上请求的号 {Requested}, 不用工作台下发的登录信息", userId, owned.Note, requested);
                 return null;
@@ -293,14 +369,17 @@ public sealed class CatWeGameLoginCapture(ICatWeGameLoginEnvironment environment
 
             var token = secret.Reveal();
 
-            if (bound != null && string.Equals(await store.ReadTokenAsync(bound).ConfigureAwait(false), token, StringComparison.Ordinal))
+            if (bound != null && string.Equals(bound.UserName, userId, StringComparison.Ordinal)
+                && string.Equals(await store.ReadTokenAsync(bound).ConfigureAwait(false), token, StringComparison.Ordinal))
             {
                 Log.Information("[CatHost] 账号库里这个 WeGame 号存的登录信息与下发的相同: 请求的号={Requested}, 账号库里的账号名={UserName}", requested, userId);
+                Bind(userId, request);
                 return rows;
             }
 
-            // 已对上请求的号时不动备注（员工可能在里面写了别的话）; 新建或备注为空时写上请求的号, 备注是改账号前的号时换成现在的
-            await store.SaveCapturedAsync(userId, token, renamed ?? (bound == null ? requested : null)).ConfigureAwait(false);
+            // 已对上请求的号时不动备注（员工可能在里面写了别的话）; 新建或备注为空时写上请求的号, 备注对不上现在的号时换成现在的
+            await store.SaveCapturedAsync(userId, token, renamed ?? (owned == null || string.IsNullOrWhiteSpace(owned.Note) ? requested : null)).ConfigureAwait(false);
+            Bind(userId, request);
 
             Log.Information
             (
@@ -440,13 +519,37 @@ public sealed class CatWeGameLoginCapture(ICatWeGameLoginEnvironment environment
 
         // 等登录的这段时间里别的进程可能动过账号库, 重新读一遍再判断
         var rows  = store.ReloadRows();
-        var bound = CatRealGameRunner.ResolveWeGameAccount(rows, requested, x => x.UserName, x => x.Note, out var match);
+        var bound = ResolveRow(rows, request, out var match);
 
         if (match == CatWeGameAccountMatch.AmbiguousNote)
             throw AmbiguousNote(request);
 
+        var existing        = rows.FirstOrDefault(x => string.Equals(x.UserName, userId, StringComparison.Ordinal));
+        var existingAccount = Bindings?.AccountOf(userId);
+
+        // 登录的用户号记在别的客户游戏账号下: 是别的客户的号
+        if (request.CatAccountId != null && existingAccount != null && existingAccount != request.CatAccountId)
+        {
+            Log.Warning("[CatHost] 登录的 WeGame 用户号 {UserId} 记在客户游戏账号 {Other} 下, 不是这次的 {Account}, 不保存", userId, existingAccount, request.CatAccountId);
+            throw new CatLaunchException
+            (
+                CatCodes.WE_GAME_ACCOUNT_MISMATCH,
+                existing is { Note: { } otherNote } && !string.IsNullOrWhiteSpace(otherNote)
+                    ? $"登录的 WeGame 账号已经绑定了客户 {otherNote.Trim()}，请确认登录的是不是这个号"
+                    : "登录的 WeGame 账号已经绑定了别的客户，请确认登录的是不是这个号"
+            );
+        }
+
+        // 这个客户游戏账号原来对着另一个 WeGame 号, 而那一行的备注已经不是现在的号: Cat 里改了号, 客户换了号, 换过来
+        var target   = expectedRow ?? bound;
+        var switched = request.CatAccountId != null && target != null && Bindings?.AccountOf(target.UserName) == request.CatAccountId
+                       && !string.Equals(target.UserName, userId, StringComparison.Ordinal) && !CatRealGameRunner.NoteMentions(target.Note, requested);
+
+        if (switched)
+            Log.Information("[CatHost] 客户游戏账号 {Account} 原来对着 WeGame 用户号 {Old}, 现在的号 {Requested} 登录的是 {UserId}, 换过来", request.CatAccountId, target!.UserName, requested, userId);
+
         // 这个号在账号库里已经对着另一个 WeGame 用户号: 要么登录错了号, 要么那一行的备注写错了, 都不能自动改
-        if ((expectedRow ?? bound) is { } expected && !string.Equals(expected.UserName, userId, StringComparison.Ordinal))
+        if (!switched && (expectedRow ?? bound) is { } expected && !string.Equals(expected.UserName, userId, StringComparison.Ordinal))
         {
             Log.Warning("[CatHost] 登录的 WeGame 用户号 {UserId} 不是账号库里 {Requested} 对着的 {Expected}, 不保存", userId, requested, expected.UserName);
             throw new CatLaunchException
@@ -456,15 +559,14 @@ public sealed class CatWeGameLoginCapture(ICatWeGameLoginEnvironment environment
             );
         }
 
-        // 登录的用户号已经是别的客户的: 不覆盖; 备注写的是这个号以前用过的账号名时（工作台里改过账号）跟着改成现在的
-        var existing = rows.FirstOrDefault(x => string.Equals(x.UserName, userId, StringComparison.Ordinal));
-        var renamed  = existing != null && !ReferenceEquals(existing, bound)
-                           ? CatRealGameRunner.RenamedWeGameNote(existing.Note, requested, request.FormerAccountNames)
-                           : null;
+        // 登录的用户号已经是别的客户的: 不覆盖; 记在这个客户游戏账号下、或备注写的是这个号以前用过的账号名时（工作台里改过账号）, 备注跟着改成现在的
+        var ours    = request.CatAccountId != null && existingAccount == request.CatAccountId;
+        var renamed = existing != null && (ours || !ReferenceEquals(existing, bound)) ? RenamedNote(existing, request, ours) : null;
 
         if (renamed != null)
-            Log.Information("[CatHost] WeGame 用户号 {UserId} 的备注 {Note} 是这个号改账号前的号, 改成 {Renamed}", userId, existing!.Note, renamed);
-        else if (existing != null && !string.IsNullOrWhiteSpace(existing.Note) && !ReferenceEquals(existing, bound))
+            Log.Information("[CatHost] WeGame 用户号 {UserId} 的备注 {Note} 改成 {Renamed}", userId, existing!.Note, renamed);
+        else if (existing != null && !string.IsNullOrWhiteSpace(existing.Note) && !ReferenceEquals(existing, bound) && !ours
+                 && !CatRealGameRunner.NoteMentions(existing.Note, requested))
         {
             Log.Warning("[CatHost] 登录的 WeGame 用户号 {UserId} 的备注是 {Note}, 对不上请求的号 {Requested}, 不保存", userId, existing.Note, requested);
             throw new CatLaunchException
@@ -488,6 +590,7 @@ public sealed class CatWeGameLoginCapture(ICatWeGameLoginEnvironment environment
         }
 
         Log.Information("[CatHost] 已存下 WeGame 登录信息: 请求的号={Requested}, 账号库里的账号名={UserName}", requested, saved.UserName);
+        Bind(saved.UserName, request);
 
         capturedUserName = saved.UserName;
         capturedToken    = captured.Token;

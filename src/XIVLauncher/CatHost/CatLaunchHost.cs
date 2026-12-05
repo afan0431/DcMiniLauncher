@@ -14,7 +14,8 @@ namespace XIVLauncher.CatHost;
 ///     AuthOnly = 只登录: 登录成功即报 <see cref="ICatLaunchReporter.Authorized" /> 结束, 不起游戏（只有 WeGame 号会带, 此时 MinionCard 为 null、AutoEnter 为 false）;
 ///     RemoteHook = 要注入的远程截取模块, 不注入为 null（AuthOnly 时为 null）;
 ///     DalamudPlugins = 起游戏前装好并开启的卫月插件（Dalamud 为 false 时为空）;
-///     FormerAccountNames = 这个号以前上号用过的账号名（工作台里改过账号; 只有 WeGame 号会带, 没有为 null）, 账号库里备注还写着旧号的那一行登录后跟着改成现在的
+///     FormerAccountNames = 这个号以前上号用过的账号名（工作台里改过账号; 只有 WeGame 号会带, 没有为 null）, 账号库里备注还写着旧号的那一行登录后跟着改成现在的;
+///     CatAccountId = 这个号在 Cat 里的客户游戏账号编号（小写带连字符; 只有 WeGame 号会带, 没有为 null）, 按它认账号库里的 WeGame 号, 见 <see cref="ICatWeGameBindings" />
 /// </summary>
 public sealed record CatLaunchRequest
 (
@@ -36,7 +37,8 @@ public sealed record CatLaunchRequest
     bool           AuthOnly                  = false,
     CatRemoteHookParams? RemoteHook           = null,
     IReadOnlyList<CatDalamudPluginParams>? DalamudPlugins = null,
-    IReadOnlyList<string>? FormerAccountNames = null
+    IReadOnlyList<string>? FormerAccountNames = null,
+    string?        CatAccountId              = null
 )
 {
     /// <summary>是否为 WeGame 版国服的号</summary>
@@ -692,7 +694,8 @@ public sealed class CatLaunchHost : ICatRpcHandler, ICatLaunchReporter
                 authOnly,
                 remoteHook,
                 parameters.Dalamud ? dalamudPlugins : null,
-                channel == CatPlatform.WeGame ? FormerAccountNamesOf(parameters) : null
+                channel == CatPlatform.WeGame ? FormerAccountNamesOf(parameters) : null,
+                channel == CatPlatform.WeGame ? CatWeGameBindings.Normalize(parameters.CatAccountId) : null
             );
             selected = runnerFactory(accepted);
             runner   = selected;
@@ -701,7 +704,7 @@ public sealed class CatLaunchHost : ICatRpcHandler, ICatLaunchReporter
 
         Serilog.Log.Information
         (
-            "[CatHost] 接受 launch: 操作={OperationId}, 渠道={Platform}, 账号={Account}, Dalamud={Dalamud}, Minion={Minion}, 崩溃对话框等待={CrashTimeout}s, 就地登录 WeGame={WeGameLogin}, 自动切扫码页={WeGameScan}, 自动进入角色={AutoEnter}, 角色={Character}, 原始服务器={HomeWorld}, 下发 WeGame 登录信息={WeGameToken}, 只登录={AuthOnly}, 改账号前的号={FormerAccounts}",
+            "[CatHost] 接受 launch: 操作={OperationId}, 渠道={Platform}, 账号={Account}, Dalamud={Dalamud}, Minion={Minion}, 崩溃对话框等待={CrashTimeout}s, 就地登录 WeGame={WeGameLogin}, 自动切扫码页={WeGameScan}, 自动进入角色={AutoEnter}, 角色={Character}, 原始服务器={HomeWorld}, 下发 WeGame 登录信息={WeGameToken}, 只登录={AuthOnly}, 改账号前的号={FormerAccounts}, 客户游戏账号={CatAccountId}",
             accepted.OperationId,
             CatPlatforms.DisplayName(accepted.Channel),
             accepted.AccountName,
@@ -715,7 +718,8 @@ public sealed class CatLaunchHost : ICatRpcHandler, ICatLaunchReporter
             accepted.CharacterHomeWorld ?? "(未指定)",
             accepted.WeGameToken != null ? "带了" : "没带",
             accepted.AuthOnly ? "是" : "否",
-            accepted.FormerAccountNames is { } former ? string.Join(",", former) : "无"
+            accepted.FormerAccountNames is { } former ? string.Join(",", former) : "无",
+            accepted.CatAccountId ?? "无"
         );
 
         _ = Task.Run(() => RunLifecycleAsync(selected, accepted));

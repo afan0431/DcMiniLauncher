@@ -478,7 +478,8 @@ public sealed record CatRemoteHookParams
 ///     authOnly = 只登录: 登录成功即发 launch.authorized 结束, 不取票据、不起游戏（只能用于 weGame 渠道, 不带按 false）, 见 <see cref="CatWeGameAuthOnly" />;
 ///     remoteHook = 远程截取模块的路径、不带进程号的管道名与令牌, 游戏进程一创建就注入, 见 <see cref="CatRemoteHook" />（不带 = 不注入）;
 ///     dalamudPlugins = 起游戏前装成仓库最新版并在默认合集里开着的卫月插件（只在 dalamud 为 true 时用）, 见 <see cref="XIVLauncher.Dalamud.DalamudPluginEnsurer" />;
-///     formerAccountNames = 这个号以前上号用过的账号名（工作台里改过账号; 只对 weGame 渠道有用, 其它渠道带了不用）, 客户登录的 WeGame 号在账号库里备注还写着旧号时跟着改成现在的
+///     formerAccountNames = 这个号以前上号用过的账号名（工作台里改过账号; 只对 weGame 渠道有用, 其它渠道带了不用）, 客户登录的 WeGame 号在账号库里备注还写着旧号时跟着改成现在的;
+///     catAccountId = 这个号在 Cat 里的客户游戏账号编号（只对 weGame 渠道有用, 不是编号的写法当没带）, 按它认账号库里的 WeGame 号
 /// </summary>
 public sealed record CatLaunchParams
 (
@@ -498,7 +499,8 @@ public sealed record CatLaunchParams
     bool?            AuthOnly                  = null,
     CatRemoteHookParams? RemoteHook            = null,
     CatDalamudPluginParams[]? DalamudPlugins   = null,
-    string?[]?       FormerAccountNames        = null
+    string?[]?       FormerAccountNames        = null,
+    string?          CatAccountId              = null
 )
 {
     /// <summary>
@@ -509,7 +511,7 @@ public sealed record CatLaunchParams
         $"CrashDialogTimeoutSeconds = {CrashDialogTimeoutSeconds}, Platform = {Platform}, Password = {(Password == null ? "(无)" : "***")}, " +
         $"WeGameLogin = {WeGameLogin}, WeGameScan = {WeGameScan}, Character = {Character}, AutoEnter = {AutoEnter}, " +
         $"WeGameToken = {(WeGameToken == null ? "(无)" : "***")}, WeGameAccountId = {WeGameAccountId}, AuthOnly = {AuthOnly}, " +
-        $"RemoteHook = {(RemoteHook == null ? "(无)" : "***")}, FormerAccountNames = {(FormerAccountNames == null ? "(无)" : string.Join(",", FormerAccountNames))} }}";
+        $"RemoteHook = {(RemoteHook == null ? "(无)" : "***")}, FormerAccountNames = {(FormerAccountNames == null ? "(无)" : string.Join(",", FormerAccountNames))}, CatAccountId = {CatAccountId} }}";
 }
 
 /// <summary>
