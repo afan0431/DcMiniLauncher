@@ -280,7 +280,12 @@ public sealed class CatWeGameLoginCapture(ICatWeGameLoginEnvironment environment
                 return null;
             }
 
-            if (owned != null && bound == null && !string.IsNullOrWhiteSpace(owned.Note))
+            // 备注写的是这个号以前用过的账号名时（工作台里改过账号）跟着改成现在的
+            var renamed = owned != null && bound == null ? CatRealGameRunner.RenamedWeGameNote(owned.Note, requested, request.FormerAccountNames) : null;
+
+            if (renamed != null)
+                Log.Information("[CatHost] WeGame 用户号 {UserId} 的备注 {Note} 是这个号改账号前的号, 改成 {Renamed}", userId, owned!.Note, renamed);
+            else if (owned != null && bound == null && !string.IsNullOrWhiteSpace(owned.Note))
             {
                 Log.Warning("[CatHost] WeGame 用户号 {UserId} 的备注是 {Note}, 对不上请求的号 {Requested}, 不用工作台下发的登录信息", userId, owned.Note, requested);
                 return null;
@@ -294,8 +299,8 @@ public sealed class CatWeGameLoginCapture(ICatWeGameLoginEnvironment environment
                 return rows;
             }
 
-            // 已对上请求的号时不动备注（员工可能在里面写了别的话）; 新建或备注为空时写上请求的号
-            await store.SaveCapturedAsync(userId, token, bound == null ? requested : null).ConfigureAwait(false);
+            // 已对上请求的号时不动备注（员工可能在里面写了别的话）; 新建或备注为空时写上请求的号, 备注是改账号前的号时换成现在的
+            await store.SaveCapturedAsync(userId, token, renamed ?? (bound == null ? requested : null)).ConfigureAwait(false);
 
             Log.Information
             (
@@ -451,10 +456,15 @@ public sealed class CatWeGameLoginCapture(ICatWeGameLoginEnvironment environment
             );
         }
 
-        // 登录的用户号已经是别的客户的: 不覆盖
+        // 登录的用户号已经是别的客户的: 不覆盖; 备注写的是这个号以前用过的账号名时（工作台里改过账号）跟着改成现在的
         var existing = rows.FirstOrDefault(x => string.Equals(x.UserName, userId, StringComparison.Ordinal));
+        var renamed  = existing != null && !ReferenceEquals(existing, bound)
+                           ? CatRealGameRunner.RenamedWeGameNote(existing.Note, requested, request.FormerAccountNames)
+                           : null;
 
-        if (existing != null && !string.IsNullOrWhiteSpace(existing.Note) && !ReferenceEquals(existing, bound))
+        if (renamed != null)
+            Log.Information("[CatHost] WeGame 用户号 {UserId} 的备注 {Note} 是这个号改账号前的号, 改成 {Renamed}", userId, existing!.Note, renamed);
+        else if (existing != null && !string.IsNullOrWhiteSpace(existing.Note) && !ReferenceEquals(existing, bound))
         {
             Log.Warning("[CatHost] 登录的 WeGame 用户号 {UserId} 的备注是 {Note}, 对不上请求的号 {Requested}, 不保存", userId, existing.Note, requested);
             throw new CatLaunchException
@@ -469,7 +479,7 @@ public sealed class CatWeGameLoginCapture(ICatWeGameLoginEnvironment environment
         try
         {
             // 这一行已经对得上请求的号时不动它的备注（员工可能在里面写了别的话）
-            saved = await store.SaveCapturedAsync(userId, captured.Token, existing != null && ReferenceEquals(existing, bound) ? null : requested).ConfigureAwait(false);
+            saved = await store.SaveCapturedAsync(userId, captured.Token, renamed ?? (existing != null && ReferenceEquals(existing, bound) ? null : requested)).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

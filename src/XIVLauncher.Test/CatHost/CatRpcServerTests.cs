@@ -251,6 +251,34 @@ public sealed class CatRpcServerTests : IDisposable
     }
 
     [Fact]
+    public async Task Launch_WeGame_WithFormerAccountNames_KeepsTheUsableOnes()
+    {
+        await using var client = await ConnectAndHelloAsync();
+
+        var response = await client.RequestAsync
+        (
+            "launch",
+            new { operationId = "op1", accountName = "123456", dalamud = false, platform = "weGame", formerAccountNames = new[] { " 654321 ", "", "123456", "654321", "a\nb", "7654321" } }
+        );
+
+        Assert.True(response["result"]!["accepted"]!.GetValue<bool>());
+        await runner.Started.Task.WaitAsync(Timeout);
+        Assert.Equal(["654321", "7654321"], runner.Request!.FormerAccountNames);
+    }
+
+    [Fact]
+    public async Task Launch_Shengqu_DropsFormerAccountNames()
+    {
+        await using var client = await ConnectAndHelloAsync();
+
+        var response = await client.RequestAsync("launch", new { operationId = "op1", accountName = "123456", dalamud = false, formerAccountNames = new[] { "654321" } });
+
+        Assert.True(response["result"]!["accepted"]!.GetValue<bool>());
+        await runner.Started.Task.WaitAsync(Timeout);
+        Assert.Null(runner.Request!.FormerAccountNames);
+    }
+
+    [Fact]
     public async Task Launch_WeGame_WithoutHandedOffToken_IsUnchanged()
     {
         await using var client = await ConnectAndHelloAsync();
