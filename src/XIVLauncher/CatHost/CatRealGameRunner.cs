@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Serilog;
 using XIVLauncher.Accounts;
 using XIVLauncher.Accounts.Cred;
@@ -1372,6 +1373,41 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
                 match = CatWeGameAccountMatch.AmbiguousNote;
                 return null;
         }
+    }
+
+    /// <summary>
+    ///     备注写的是这个号以前用过的账号名（工作台里改过账号）时, 返回把旧账号名换成 <paramref name="requestedName" /> 后的备注; 否则返回 null。
+    ///     旧账号名是纯数字时, 备注里有一段数字与它完全相等就算, 只换那一段; 不是纯数字时, 备注整串与它相同（不分大小写）才算, 整串换掉。
+    /// </summary>
+    /// <param name="note">那一行的备注</param>
+    /// <param name="requestedName">这次上号请求的号</param>
+    /// <param name="formerNames">工作台下发的这个号以前用过的账号名</param>
+    internal static string? RenamedWeGameNote(string? note, string requestedName, IReadOnlyList<string>? formerNames)
+    {
+        var trimmed   = note?.Trim();
+        var requested = requestedName.Trim();
+
+        if (string.IsNullOrEmpty(trimmed) || string.IsNullOrEmpty(requested) || formerNames is not { Count: > 0 })
+            return null;
+
+        foreach (var former in formerNames)
+        {
+            if (string.IsNullOrEmpty(former) || string.Equals(former, requested, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (former.All(char.IsAsciiDigit))
+            {
+                if (NoteMentionsNumber(trimmed, former))
+                    return Regex.Replace(trimmed, $"(?<![0-9]){former}(?![0-9])", requested.Replace("$", "$$"));
+
+                continue;
+            }
+
+            if (string.Equals(trimmed, former, StringComparison.OrdinalIgnoreCase))
+                return requested;
+        }
+
+        return null;
     }
 
     /// <summary>

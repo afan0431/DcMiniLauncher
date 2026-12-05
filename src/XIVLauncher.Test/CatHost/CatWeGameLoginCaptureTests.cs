@@ -246,6 +246,64 @@ public sealed class CatWeGameLoginCaptureTests
     }
 
     [Fact]
+    public async Task CapturedUserNotedWithFormerAccountName_FollowsTheRename_AndLogsIn()
+    {
+        store.Add(USER_ID, "654321", "other-token-CCCC");
+        environment.Result = new WeGameCaptureResult(USER_ID, TOKEN);
+        var request = Request(true) with { FormerAccountNames = ["654321"] };
+        var capture = Create();
+
+        var row = await capture.FindRowAsync(request, reporter, CancellationToken.None);
+        await capture.LoginAsync(request, row, reporter, LoginOk, CancellationToken.None);
+
+        Assert.Equal((USER_ID, TOKEN, (string?)REQUESTED), store.Saved.Single());
+        Assert.Equal(REQUESTED, store.Rows.Single().Note);
+        Assert.Equal([TOKEN], loginTokens);
+    }
+
+    [Fact]
+    public async Task HandedOffTokenForRowNotedWithFormerAccountName_FollowsTheRename_WithoutWaitingForLogin()
+    {
+        store.Add(USER_ID, "张三 654321", "old-token-DDDD");
+        var request = Handoff(false) with { FormerAccountNames = ["654321"] };
+
+        var row = await Create().FindRowAsync(request, reporter, CancellationToken.None);
+
+        Assert.Equal(USER_ID, row.UserName);
+        Assert.Equal("张三 123456", store.Rows.Single().Note);
+        Assert.Equal(HANDED, store.Tokens[USER_ID]);
+        Assert.Equal(0, environment.CaptureCount);
+    }
+
+    [Fact]
+    public async Task CapturedUserNotedWithUnrelatedNumber_IsStillRefused_EvenWithFormerAccountNames()
+    {
+        store.Add(USER_ID, "654321", "other-token-CCCC");
+        environment.Result = new WeGameCaptureResult(USER_ID, TOKEN);
+
+        var ex = await Assert.ThrowsAsync<CatLaunchException>
+                 (
+                     () => Create().FindRowAsync(Request(true) with { FormerAccountNames = ["65432", "7654321"] }, reporter, CancellationToken.None)
+                 );
+
+        Assert.Equal(CatCodes.WE_GAME_ACCOUNT_MISMATCH, ex.Code);
+        Assert.Empty(store.Saved);
+        Assert.Equal("654321", store.Rows.Single().Note);
+    }
+
+    [Theory]
+    [InlineData("1074519575", "1074519475", "1074519575", "1074519475")]
+    [InlineData("QQ 1074519575 小号", "1074519475", "1074519575", "QQ 1074519475 小号")]
+    [InlineData("10745195750", "1074519475", "1074519575", null)]
+    [InlineData("Alice", "bob", "alice", "bob")]
+    [InlineData("Alice 2", "bob", "alice", null)]
+    [InlineData("", "1074519475", "1074519575", null)]
+    public void RenamedWeGameNote_OnlyReplacesAWholeFormerName(string note, string requested, string former, string? expected)
+    {
+        Assert.Equal(expected, CatRealGameRunner.RenamedWeGameNote(note, requested, [former]));
+    }
+
+    [Fact]
     public async Task CapturedUserIsNotTheRowBoundToThisNumber_IsRefused_AndNothingIsSaved()
     {
         store.Add(USER_ID, REQUESTED, null);

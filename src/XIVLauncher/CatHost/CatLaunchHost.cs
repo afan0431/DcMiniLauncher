@@ -13,7 +13,8 @@ namespace XIVLauncher.CatHost;
 ///     WeGameToken / WeGameAccountId = 工作台下发的 WeGame 登录信息与 WeGame 用户号（只有 WeGame 号会带, 两个同时有或同时为 null）;
 ///     AuthOnly = 只登录: 登录成功即报 <see cref="ICatLaunchReporter.Authorized" /> 结束, 不起游戏（只有 WeGame 号会带, 此时 MinionCard 为 null、AutoEnter 为 false）;
 ///     RemoteHook = 要注入的远程截取模块, 不注入为 null（AuthOnly 时为 null）;
-///     DalamudPlugins = 起游戏前装好并开启的卫月插件（Dalamud 为 false 时为空）
+///     DalamudPlugins = 起游戏前装好并开启的卫月插件（Dalamud 为 false 时为空）;
+///     FormerAccountNames = 这个号以前上号用过的账号名（工作台里改过账号; 只有 WeGame 号会带, 没有为 null）, 账号库里备注还写着旧号的那一行登录后跟着改成现在的
 /// </summary>
 public sealed record CatLaunchRequest
 (
@@ -35,7 +36,8 @@ public sealed record CatLaunchRequest
     string?        WeGameAccountId           = null,
     bool           AuthOnly                  = false,
     CatRemoteHookParams? RemoteHook           = null,
-    IReadOnlyList<CatDalamudPluginParams>? DalamudPlugins = null
+    IReadOnlyList<CatDalamudPluginParams>? DalamudPlugins = null,
+    IReadOnlyList<string>? FormerAccountNames = null
 )
 {
     /// <summary>是否为 WeGame 版国服的号</summary>
@@ -288,6 +290,35 @@ public sealed class CatLaunchHost : ICatRpcHandler, ICatLaunchReporter
 
     /// <summary>launch 的 character.homeWorld 最长字符数</summary>
     public const int MAX_HOME_WORLD_LENGTH = 64;
+
+    /// <summary>launch 的 formerAccountNames 最多用几个</summary>
+    public const int MAX_FORMER_ACCOUNT_NAMES = 5;
+
+    /// <summary>launch 的 formerAccountNames 每个最长字符数</summary>
+    public const int MAX_FORMER_ACCOUNT_NAME_LENGTH = 64;
+
+    /// <summary>
+    ///     launch 带的这个号以前用过的账号名: 去空白, 丢掉空的、过长的、带控制字符的、与这次请求的号相同的, 去重后最多取前几个; 一个不剩时为 null
+    /// </summary>
+    internal static IReadOnlyList<string>? FormerAccountNamesOf(CatLaunchParams parameters)
+    {
+        var requested = parameters.AccountName?.Trim();
+        var names = (parameters.FormerAccountNames ?? [])
+                    .Select(x => x?.Trim())
+                    .Where
+                    (
+                        x => !string.IsNullOrEmpty(x)
+                             && x.Length <= MAX_FORMER_ACCOUNT_NAME_LENGTH
+                             && !x.Any(char.IsControl)
+                             && !string.Equals(x, requested, StringComparison.OrdinalIgnoreCase)
+                    )
+                    .Select(x => x!)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(MAX_FORMER_ACCOUNT_NAMES)
+                    .ToArray();
+
+        return names.Length == 0 ? null : names;
+    }
 
     /// <summary>weGame.answerImageSelect 的 challengeId 最长字符数</summary>
     public const int MAX_CHALLENGE_ID_LENGTH = 128;
@@ -662,7 +693,8 @@ public sealed class CatLaunchHost : ICatRpcHandler, ICatLaunchReporter
                 weGameAccountId,
                 authOnly,
                 remoteHook,
-                parameters.Dalamud ? dalamudPlugins : null
+                parameters.Dalamud ? dalamudPlugins : null,
+                channel == CatPlatform.WeGame ? FormerAccountNamesOf(parameters) : null
             );
             selected = runnerFactory(accepted);
             runner   = selected;
@@ -671,7 +703,7 @@ public sealed class CatLaunchHost : ICatRpcHandler, ICatLaunchReporter
 
         Serilog.Log.Information
         (
-            "[CatHost] 接受 launch: 操作={OperationId}, 渠道={Platform}, 账号={Account}, Dalamud={Dalamud}, Minion={Minion}, 崩溃对话框等待={CrashTimeout}s, 就地登录 WeGame={WeGameLogin}, 自动切扫码页={WeGameScan}, 自动进入角色={AutoEnter}, 角色={Character}, 原始服务器={HomeWorld}, 下发 WeGame 登录信息={WeGameToken}, 只登录={AuthOnly}",
+            "[CatHost] 接受 launch: 操作={OperationId}, 渠道={Platform}, 账号={Account}, Dalamud={Dalamud}, Minion={Minion}, 崩溃对话框等待={CrashTimeout}s, 就地登录 WeGame={WeGameLogin}, 自动切扫码页={WeGameScan}, 自动进入角色={AutoEnter}, 角色={Character}, 原始服务器={HomeWorld}, 下发 WeGame 登录信息={WeGameToken}, 只登录={AuthOnly}, 改账号前的号={FormerAccounts}",
             accepted.OperationId,
             CatPlatforms.DisplayName(accepted.Channel),
             accepted.AccountName,
@@ -684,7 +716,8 @@ public sealed class CatLaunchHost : ICatRpcHandler, ICatLaunchReporter
             accepted.CharacterName ?? "(未指定)",
             accepted.CharacterHomeWorld ?? "(未指定)",
             accepted.WeGameToken != null ? "带了" : "没带",
-            accepted.AuthOnly ? "是" : "否"
+            accepted.AuthOnly ? "是" : "否",
+            accepted.FormerAccountNames is { } former ? string.Join(",", former) : "无"
         );
 
         _ = Task.Run(() => RunLifecycleAsync(selected, accepted));
