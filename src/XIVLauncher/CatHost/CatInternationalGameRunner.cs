@@ -4,6 +4,8 @@ using Serilog;
 using XIVLauncher.Core;
 using XIVLauncher.Game;
 using XIVLauncher.Game.International;
+using XIVLauncher.InGame;
+using XIVLauncher.Login.Models;
 using XIVLauncher.Minion;
 
 namespace XIVLauncher.CatHost;
@@ -42,6 +44,7 @@ public sealed class CatInternationalGameRunner(CatLogRedactor redactor, ICatInte
     private TimeSpan                  closeTimeout = TimeSpan.FromSeconds(CatProtocol.DEFAULT_CLOSE_TIMEOUT_SECONDS);
     private int                       cleaned;
     private ICatMinionClientDirs?     clientDirs;
+    private CatLocalApiHost?          localApi;
 
     private volatile CatAutoEnter?    autoEnter;
     private CancellationTokenSource?  autoEnterCts;
@@ -87,6 +90,8 @@ public sealed class CatInternationalGameRunner(CatLogRedactor redactor, ICatInte
 
             var dalamud = await PrepareDalamudAsync(reporter, linked.Token).ConfigureAwait(false);
 
+            await OpenLocalApiAsync(reporter).ConfigureAwait(false);
+
             var process = await StartAsync(login, dalamud, reporter, linked.Token).ConfigureAwait(false);
 
             // 国际服不做崩溃重启（见类注释）: 只等游戏进程自己退出
@@ -122,6 +127,7 @@ public sealed class CatInternationalGameRunner(CatLogRedactor redactor, ICatInte
             // 兜底: 上面各条退出路径没收尾到的客户端目录（游戏已退出时才删）
             await RetireClientDirAsync().ConfigureAwait(false);
             loginClient?.Dispose();
+            localApi?.Dispose();
         }
     }
 
@@ -388,6 +394,26 @@ public sealed class CatInternationalGameRunner(CatLogRedactor redactor, ICatInte
 
     #region 启动与收尾
 
+    /// <summary>
+    ///     开本机接口（与国服同一套）: 游戏内 Afan 按端口文件找到它, 取任务单（含重截完成图）、报进度和截图、交角色快照。
+    ///     没开成不拦启动, setJob 会回 unsupported
+    /// </summary>
+    private async Task OpenLocalApiAsync(ICatLaunchReporter reporter)
+    {
+        var jobs = reporter.Jobs;
+
+        localApi = new CatLocalApiHost(jobs);
+        var port = await localApi.StartAsync().ConfigureAwait(false);
+
+        if (jobs == null)
+            return;
+
+        jobs.UnavailableReason = port > 0 ? null : "本机接口端口没开成, 游戏内取不到任务单, 这次上号不能自动做、不能自动截图";
+
+        if (jobs.UnavailableReason is { } reason)
+            Log.Warning("[CatHost] {Reason}", reason);
+    }
+
     private async Task<Process> StartAsync
     (
         InternationalLoginResult         login,
@@ -458,6 +484,12 @@ public sealed class CatInternationalGameRunner(CatLogRedactor redactor, ICatInte
                                       : Task.Run(() => CatRemoteHook.Inject(new CatProcessRemoteHookTarget(process), remoteHook), CancellationToken.None);
 
         reporter.Started(process.Id, startedAt);
+        RunningGameRegistry.Register
+        (
+            process,
+            (dalamud != null ? InGameAgents.Dalamud : InGameAgents.None) | (request.Minion ? InGameAgents.Minion : InGameAgents.None),
+            localApi?.Port ?? 0
+        );
         Log.Information("[CatHost] 国际服游戏进程已创建 (PID={ProcessID}, Dalamud={Dalamud}, Minion={Minion})", process.Id, dalamud != null, request.Minion);
 
         var remoteHookReport = remoteHookInjection?.ContinueWith
@@ -728,6 +760,9 @@ public sealed class CatInternationalGameRunner(CatLogRedactor redactor, ICatInte
             return;
 
         Log.Information("[CatHost] 国际服游戏进程已退出 (PID={ProcessID}, ExitCode=0x{ExitCode:X8})", process.Id, (uint)(TryGetExitCode(process) ?? 0));
+
+        // 删掉这个游戏的端口文件和登记
+        RunningGameRegistry.Unregister(process.Id);
 
         try
         {

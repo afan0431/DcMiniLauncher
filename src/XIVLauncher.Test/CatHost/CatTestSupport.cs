@@ -220,6 +220,9 @@ internal sealed class RecordingReporter : ICatLaunchReporter
 
     public int? Pid { get; private set; }
 
+    /// <summary>任务单通道; 默认没有（启动器不开本机接口）</summary>
+    public CatJobChannel? Jobs { get; init; }
+
     public TaskCompletionSource Running { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public void Stage(string stage)
