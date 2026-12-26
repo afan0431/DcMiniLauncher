@@ -260,6 +260,40 @@ public sealed class CatAdoptTests : IDisposable
         Assert.Equal(CatCodes.INVALID_PARAMS, result.Code);
     }
 
+    [Theory]
+    [InlineData("remote-hook-token-0123456789abcdef", true)]
+    [InlineData("short", false)] // 不合格的参数不用, 游戏照常接管
+    public async Task RemoteHook_ReachesTheRunner_OnlyWhenValid(string token, bool passed)
+    {
+        var game      = StartSleeper();
+        var startedAt = MinionOccupancy.GetProcessStartedAt(game);
+        WriteRecord(game.Id, startedAt);
+        var adopting = new AdoptingRunner();
+        CatLaunchRequest? asLaunch = null;
+        var host = new CatLaunchHost
+        (
+            request =>
+            {
+                asLaunch = request;
+                return adopting;
+            },
+            (method, parameters) => Record(method, parameters),
+            new CatLogRedactor()
+        );
+        var hook = new CatRemoteHookParams(@"C:\Cat\cat_remote_hook.dll", @"\\.\pipe\cat-remote-0123456789abcdef0123456789abcdef", token);
+
+        var result = host.Adopt(new CatAdoptParams("op", game.Id, Iso(startedAt), RemoteHook: hook));
+
+        Assert.True(result.Accepted, result.Message);
+        await WaitUntilAsync(() => adopting.Adopt != null);
+        Assert.Equal(passed ? hook : null, adopting.Adopt!.RemoteHook);
+        Assert.Equal(passed ? hook : null, asLaunch!.RemoteHook);
+        Assert.DoesNotContain(token, adopting.Adopt.ToString());
+
+        adopting.Finish.SetResult(0);
+        await host.Completion.WaitAsync(Timeout);
+    }
+
     [Fact]
     public async Task Accepted_RunnerGetsRecord_GameAdoptedIsPublished_LaunchIsThenRejected()
     {
