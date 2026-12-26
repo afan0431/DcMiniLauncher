@@ -8,6 +8,7 @@ using XIVLauncher.Game;
 using XIVLauncher.Game.Exceptions;
 using XIVLauncher.Game.International;
 using XIVLauncher.Dalamud;
+using XIVLauncher.InGame;
 using XIVLauncher.Minion;
 using XIVLauncher.Test.CatHost;
 using Xunit;
@@ -667,6 +668,35 @@ public sealed class CatInternationalGameRunnerTests : IDisposable
 
         Assert.Equal(["stage:preparing", "stage:starting", "started", "stage:running", "exited"], reporter.Entries);
         Assert.Equal(["config", "boot", "loginStatus", "login", "gate", "start"], environment.Calls);
+    }
+
+    /// <summary>游戏内 Afan 按端口文件找到本机接口, 取得到工作台交来的任务单（完成图、重截都靠它）; 游戏退出后端口文件删掉、端口关掉</summary>
+    [Fact]
+    public async Task Jobs_AreServedToTheGame_ThroughThePortFile_UntilItExits()
+    {
+        var channel  = new CatJobChannel(() => "op-1", (_, _) => { });
+        var jobs     = new RecordingReporter { Jobs = channel };
+        var run      = NewRunner().RunAsync(Request(dalamud: true), jobs, CancellationToken.None);
+        await jobs.Running.Task.WaitAsync(Timeout);
+
+        var pid      = environment.GameProcess!.Id;
+        var portFile = RunningGameRegistry.PortFilePath(pid);
+        var port     = int.Parse(await File.ReadAllTextAsync(portFile));
+
+        // 真实环境里由 CatLaunchHost 在 started 时登记进程号
+        channel.GameStarted(pid);
+        Assert.Null(channel.UnavailableReason);
+        Assert.True(channel.SetJob(CatJobChannelTests.Job(3)).Accepted);
+
+        using var client = new HttpClient();
+        var       served = await client.GetStringAsync($"http://127.0.0.1:{port}/cat/job?pid={pid}");
+        Assert.Equal(3, JsonDocument.Parse(served).RootElement.GetProperty("revision").GetInt64());
+
+        environment.KillGame();
+        Assert.Equal(CatHostRuntime.EXIT_OK, await run.WaitAsync(Timeout));
+
+        Assert.False(File.Exists(portFile));
+        await Assert.ThrowsAnyAsync<HttpRequestException>(() => client.GetStringAsync($"http://127.0.0.1:{port}/cat/job?pid={pid}"));
     }
 
     /// <summary>国际服不做崩溃重启: 游戏异常退出只发 game.exited, 不发 crashed / restarted, 也不再登录、不再起进程</summary>
