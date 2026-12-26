@@ -64,7 +64,8 @@ public sealed record CatLaunchRequest
 }
 
 /// <summary>
-///     一次 adopt 的参数（已校验）: 要接管的游戏、它的守护记录, 以及崩溃重开后重新挂 Minion 用的卡（没给为 null）
+///     一次 adopt 的参数（已校验）: 要接管的游戏、它的守护记录, 以及崩溃重开后重新挂 Minion 用的卡、
+///     给新游戏进程注入的远程截取模块（没给为 null）
 /// </summary>
 public sealed record CatAdoptRequest
 (
@@ -75,7 +76,8 @@ public sealed record CatAdoptRequest
     int                           CrashDialogTimeoutSeconds,
     CatMinionLaunch?              MinionCard,
     System.Diagnostics.Process    Game,
-    IDisposable                   GuardClaim
+    IDisposable                   GuardClaim,
+    CatRemoteHookParams?          RemoteHook = null
 );
 
 /// <summary>
@@ -741,11 +743,21 @@ public sealed class CatLaunchHost : ICatRpcHandler, ICatLaunchReporter
 
         redactor.RegisterSecret(parameters.Minion?.Keycode);
         redactor.RegisterSecret(parameters.Minion?.ForumPassword);
+        redactor.RegisterSecret(parameters.RemoteHook?.Token);
 
         CatMinionLaunch? minionCard = null;
 
         if (parameters.Minion != null && ValidateMinion(parameters.Minion, out minionCard) is { } minionRejected)
             return minionRejected;
+
+        var remoteHook = parameters.RemoteHook;
+
+        // 截取模块的参数不合格不能让游戏没人守: 照常接管, 只是重开后不注入
+        if (remoteHook != null && CatRemoteHook.Validate(remoteHook) is { } remoteHookRejected)
+        {
+            Serilog.Log.Warning("[CatHost] adopt 带的截取模块参数不用: {Reason}", remoteHookRejected);
+            remoteHook = null;
+        }
 
         if (parameters.CrashDialogTimeoutSeconds is { } crashTimeout and (< 1 or > CatProtocol.MAX_CRASH_DIALOG_TIMEOUT_SECONDS))
             return CatAcceptResult.Rejected(CatCodes.INVALID_PARAMS, $"crashDialogTimeoutSeconds 必须在 1 到 {CatProtocol.MAX_CRASH_DIALOG_TIMEOUT_SECONDS} 之间");
@@ -776,7 +788,7 @@ public sealed class CatLaunchHost : ICatRpcHandler, ICatLaunchReporter
         var timeoutSeconds = parameters.CrashDialogTimeoutSeconds
                              ?? (record.CrashDialogTimeoutSeconds > 0 ? record.CrashDialogTimeoutSeconds : CatProtocol.DEFAULT_CRASH_DIALOG_TIMEOUT_SECONDS);
 
-        var adopt = new CatAdoptRequest(parameters.OperationId.Trim(), gamePid, record.ProcessStartedAt, record, timeoutSeconds, minionCard, game, claim);
+        var adopt = new CatAdoptRequest(parameters.OperationId.Trim(), gamePid, record.ProcessStartedAt, record, timeoutSeconds, minionCard, game, claim, remoteHook);
         var asLaunch = new CatLaunchRequest
         (
             adopt.OperationId,
@@ -791,7 +803,8 @@ public sealed class CatLaunchHost : ICatRpcHandler, ICatLaunchReporter
             null,
             record.AutoEnter,
             record.CharacterName,
-            record.CharacterHomeWorld
+            record.CharacterHomeWorld,
+            RemoteHook: remoteHook
         );
 
         ICatGameRunner selected;

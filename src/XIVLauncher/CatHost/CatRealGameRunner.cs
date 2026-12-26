@@ -216,7 +216,9 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
             null,
             record.AutoEnter,
             record.CharacterName,
-            record.CharacterHomeWorld
+            record.CharacterHomeWorld,
+            // 正在跑的游戏不注入, 崩溃重开的新进程由 StartOnceAsync 注入
+            RemoteHook: adoptRequest.RemoteHook
         );
 
         AttachJobs(reporter);

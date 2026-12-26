@@ -540,7 +540,8 @@ public sealed class CatSecret(string value) : IEquatable<CatSecret>
 
 /// <summary>
 ///     adopt 参数: 接管一个在跑的游戏（原守护进程已不在）。游戏怎么起的、账号、端口等全从守护记录里读;
-///     minion 只在之后崩溃重开、要重新挂 Minion 时用（卡密不落盘, 只能由外壳再给一次）
+///     minion 只在之后崩溃重开、要重新挂 Minion 时用（卡密不落盘, 只能由外壳再给一次）;
+///     remoteHook 同 launch 的那个, 只在之后崩溃重开、要给新游戏进程注入截取模块时用（令牌不落盘, 只能由外壳再给一次）, 正在跑的游戏不动
 /// </summary>
 public sealed record CatAdoptParams
 (
@@ -548,7 +549,8 @@ public sealed record CatAdoptParams
     int?             Pid,
     string?          ProcessStartedAt,
     int?             CrashDialogTimeoutSeconds = null,
-    CatMinionParams? Minion                    = null
+    CatMinionParams? Minion                    = null,
+    CatRemoteHookParams? RemoteHook            = null
 );
 
 /// <summary>
