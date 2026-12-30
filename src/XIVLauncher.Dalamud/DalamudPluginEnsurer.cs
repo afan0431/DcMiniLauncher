@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -183,11 +184,12 @@ public static class DalamudPluginEnsurer
 
             var target = new DirectoryInfo(Path.Combine(pluginRoot.FullName, version.ToString()));
 
-            // 同名目录里没有完整的 dll + 清单（不然上面就当已装了）, 是上次没装完的残留
+            // 同名目录里没有完整的 dll + 清单（不然上面就当已装了）, 是没装完或被删了一半的残留; 里面可能还有同机在跑的游戏占着的文件, 不能整个删
             if (target.Exists)
-                target.Delete(true);
+                FillVersionDirectory(staging, target, name + ".json");
+            else
+                staging.MoveTo(target.FullName);
 
-            staging.MoveTo(target.FullName);
             Log.Information("[PluginEnsure] 装好 {Name} {Version} → {Dir}", name, version, target.FullName);
             return new Installed(target, version, workingId);
         }
@@ -198,6 +200,40 @@ public static class DalamudPluginEnsurer
             if (Directory.Exists(staging.FullName) && staging.FullName.Contains(".staging-", StringComparison.Ordinal))
                 TryDelete(() => Directory.Delete(staging.FullName, true));
         }
+    }
+
+    /// <summary>
+    ///     把 source 里的文件逐个补进已有的版本目录: 内容已经相同的不碰（被占着也不要紧）, 其余换上; 清单最后写, 中途失败的目录下次仍按没装完处理。
+    ///     <para>
+    ///         不先删目录: 2026-12-30 PC2 的 Afan 0.1.717.0 只剩一个被别的游戏占着的 raphael-cli.exe, 每次上号都删不掉、装不上, 新开的游戏都没有 Afan。
+    ///     </para>
+    /// </summary>
+    internal static void FillVersionDirectory(DirectoryInfo source, DirectoryInfo target, string manifestName)
+    {
+        var files = source.EnumerateFiles("*", SearchOption.AllDirectories)
+                          .Select(x => (File: x, Relative: Path.GetRelativePath(source.FullName, x.FullName)))
+                          .OrderBy(x => string.Equals(x.Relative, manifestName, StringComparison.OrdinalIgnoreCase));
+
+        foreach (var (file, relative) in files)
+        {
+            var destination = new FileInfo(Path.Combine(target.FullName, relative));
+
+            if (destination.Exists && SameContent(file, destination))
+                continue;
+
+            destination.Directory!.Create();
+            file.CopyTo(destination.FullName, true);
+        }
+    }
+
+    private static bool SameContent(FileInfo a, FileInfo b)
+    {
+        if (a.Length != b.Length)
+            return false;
+
+        using var left  = new FileStream(a.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var right = new FileStream(b.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        return SHA256.HashData(left).AsSpan().SequenceEqual(SHA256.HashData(right));
     }
 
     /// <summary>
