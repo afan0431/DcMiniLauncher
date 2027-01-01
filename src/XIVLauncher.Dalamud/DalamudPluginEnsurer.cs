@@ -18,6 +18,11 @@ namespace XIVLauncher.Dalamud;
 ///     </para>
 ///     <para>
 ///         配置里开着同名开发插件（DevPluginLoadLocations）的机器是开发机, 什么都不动。
+///         dalamudConfig.json 有两种格式: 卫月 27-01-01-01 起是普通 JSON（RepoList、PluginProfiles）, 之前的带 $type / $values
+///         （ThirdRepoList、DefaultProfile）, 新版卫月第一次启动时迁移。两种都要能改, 且各按各的写: 新格式里只要出现一个 $type
+///         或 $values, 卫月就把整份当旧格式解析。
+///     </para>
+///     <para>
 ///         装的做法照 Dalamud 的 PluginManager: 解到 installedPlugins/名/版本/, 旁边写本地清单（仓库条目 + 安装来源、WorkingPluginId 等）。
 ///     </para>
 /// </summary>
@@ -27,6 +32,9 @@ public static class DalamudPluginEnsurer
     public sealed record Result(bool Ok, string Action, string? Error);
 
     private const string PROFILE_PLUGIN_TYPE = "Dalamud.Plugin.Internal.Profiles.ProfileModelV1+ProfileModelV1Plugin, Dalamud";
+
+    /// <summary>新格式里默认合集的 id（卫月 ProfileManager.DefaultProfileGUID）</summary>
+    private const string DEFAULT_PROFILE_ID = "00000000-0000-0000-0000-000000000001";
 
     private static readonly TimeSpan MutexTimeout = TimeSpan.FromMinutes(2);
 
@@ -77,17 +85,27 @@ public static class DalamudPluginEnsurer
         }
 
         // 仓库也加进列表: 卫月只从装它的那个仓库（InstalledFromUrl）更新第三方插件, 且那个仓库要在列表里开着; 没有它, 开着的游戏永远看不到新版
-        var repoChanged    = config != null && EnsureRepo(config, repoUrl);
-        var profileChanged = config != null && installed != null && EnableInProfiles(config, name, installed.WorkingPluginId);
+        if (config != null)
+        {
+            try
+            {
+                var (repoChanged, profileChanged) = ApplyToConfig(config, name, repoUrl, installed?.WorkingPluginId);
 
-        if (repoChanged || profileChanged)
-            WriteJsonAtomic(configPath, config!);
+                if (repoChanged || profileChanged)
+                    WriteJsonAtomic(configPath, config);
 
-        if (repoChanged)
-            actions.Add("仓库加进列表");
+                if (repoChanged)
+                    actions.Add("仓库加进列表");
 
-        if (profileChanged)
-            actions.Add("在默认合集里开启");
+                if (profileChanged)
+                    actions.Add("在默认合集里开启");
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "[PluginEnsure] 改 {Path} 失败", configPath);
+                return new Result(false, "none", $"改不了卫月的配置文件（{ex.Message}）");
+            }
+        }
 
         if (installed == null)
             return new Result(false, "none", warning ?? $"没有装 {name}");
@@ -100,8 +118,34 @@ public static class DalamudPluginEnsurer
 
     private sealed record Installed(DirectoryInfo Directory, Version Version, string WorkingPluginId);
 
-    private static bool HasEnabledDevPlugin(JObject config, string name) =>
-        config["DevPluginLoadLocations"]?["$values"] is JArray locations &&
+    /// <summary>
+    ///     把仓库加进列表、把插件在合集里开着; 只改内存里的 <paramref name="config" />。返回两样各有没有改动
+    /// </summary>
+    internal static (bool Repo, bool Profile) ApplyToConfig(JObject config, string name, string repoUrl, string? workingId)
+    {
+        var legacy  = IsLegacyFormat(config);
+        var repo    = EnsureRepo(config, repoUrl, legacy);
+        var profile = Guid.TryParse(workingId, out var id) &&
+                      (legacy ? EnableInLegacyProfiles(config, name, workingId!) : EnableInProfiles(config, name, id.ToString()));
+
+        return (repo, profile);
+    }
+
+    /// <summary>与卫月 LegacyDalamudConfigurationLoader.IsLegacyFormat 同一判法: 任何一层出现 $type 或 $values</summary>
+    private static bool IsLegacyFormat(JObject config) =>
+        config.Descendants().OfType<JProperty>().Any(x => x.Name is "$type" or "$values");
+
+    /// <summary>取列表: 新格式直接是数组, 旧格式包在 $values 里; 没有、是 null 或形状不对时为 null</summary>
+    private static JArray? GetList(JToken? token) =>
+        token switch
+        {
+            JArray array    => array,
+            JObject wrapper => wrapper["$values"] as JArray,
+            _               => null
+        };
+
+    internal static bool HasEnabledDevPlugin(JObject config, string name) =>
+        GetList(config["DevPluginLoadLocations"]) is { } locations &&
         locations.OfType<JObject>().Any(x => x.Value<bool?>("IsEnabled") == true &&
                                              string.Equals(Path.GetFileName(x.Value<string>("Path") ?? ""), name + ".dll", StringComparison.OrdinalIgnoreCase));
 
@@ -201,19 +245,58 @@ public static class DalamudPluginEnsurer
     }
 
     /// <summary>
-    ///     默认合集里按 WorkingPluginId 开启（没有就加一条）; 别的合集里关着它的条目也打开（Dalamud 只要有一个开着的合集要它就加载）。
-    ///     返回有没有改动。
+    ///     新格式: 同一时刻只有一个合集生效, 登录角色时还会按绑定换合集。所以默认合集、当前生效的、绑了角色的都要开着（没有就加一条）,
+    ///     否则进角色换了合集插件就被卸掉; 其它合集不动。返回有没有改动。
     /// </summary>
     private static bool EnableInProfiles(JObject config, string name, string workingId)
     {
+        if (config["PluginProfiles"] is not JArray profiles)
+            config["PluginProfiles"] = profiles = new JArray();
+
+        if (!profiles.OfType<JObject>().Any(x => SameText(x, "id", DEFAULT_PROFILE_ID)))
+            profiles.Insert(0, new JObject { ["id"] = DEFAULT_PROFILE_ID, ["n"] = "默认", ["p"] = new JArray() });
+
+        // 绑定里存的是合集 id, 按值找, 不依赖字段名
+        var used = (config["CharacterProfileBindings"] as JArray)?.Descendants().OfType<JValue>().Select(x => x.Value as string).OfType<string>()
+                   .ToHashSet(StringComparer.OrdinalIgnoreCase) ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        used.Add(DEFAULT_PROFILE_ID);
+
+        if (config.Value<string>("ActiveProfileGUID") is { } active)
+            used.Add(active);
+
         var changed = false;
 
-        if (workingId.Length == 0)
-            return false;
+        foreach (var profile in profiles.OfType<JObject>().Where(x => x.Value<string>("id") is { } id && used.Contains(id)))
+        {
+            if (profile["p"] is not JArray plugins)
+                profile["p"] = plugins = new JArray();
+
+            var mine = plugins.OfType<JObject>().FirstOrDefault(x => SameText(x, "id", workingId));
+
+            if (mine == null)
+                plugins.Add(new JObject { ["n"] = name, ["id"] = workingId, ["e"] = true });
+            else if (mine.Value<bool?>("e") != true)
+                mine["e"] = true;
+            else
+                continue;
+
+            changed = true;
+        }
+
+        return changed;
+    }
+
+    /// <summary>
+    ///     旧格式: 默认合集里按 WorkingPluginId 开启（没有就加一条）; 别的合集里关着它的条目也打开（Dalamud 只要有一个开着的合集要它就加载）。
+    ///     返回有没有改动。
+    /// </summary>
+    private static bool EnableInLegacyProfiles(JObject config, string name, string workingId)
+    {
+        var changed = false;
 
         if (config["DefaultProfile"] is JObject defaultProfile)
         {
-            if (defaultProfile["Plugins"]?["$values"] is not JArray plugins)
+            if (GetList(defaultProfile["Plugins"]) is not { } plugins)
             {
                 plugins = new JArray();
                 defaultProfile["Plugins"] = new JObject
@@ -223,7 +306,7 @@ public static class DalamudPluginEnsurer
                 };
             }
 
-            var mine = plugins.OfType<JObject>().FirstOrDefault(x => SameId(x, workingId));
+            var mine = plugins.OfType<JObject>().FirstOrDefault(x => SameText(x, "WorkingPluginId", workingId));
 
             if (mine == null)
             {
@@ -243,14 +326,14 @@ public static class DalamudPluginEnsurer
             }
         }
 
-        if (config["SavedProfiles"]?["$values"] is JArray saved)
+        if (GetList(config["SavedProfiles"]) is { } saved)
         {
             foreach (var profile in saved.OfType<JObject>().Where(p => p.Value<bool?>("e") == true))
             {
-                if (profile["Plugins"]?["$values"] is not JArray plugins)
+                if (GetList(profile["Plugins"]) is not { } plugins)
                     continue;
 
-                foreach (var p in plugins.OfType<JObject>().Where(x => SameId(x, workingId) && x.Value<bool?>("IsEnabled") != true))
+                foreach (var p in plugins.OfType<JObject>().Where(x => SameText(x, "WorkingPluginId", workingId) && x.Value<bool?>("IsEnabled") != true))
                 {
                     p["IsEnabled"] = true;
                     changed        = true;
@@ -261,29 +344,33 @@ public static class DalamudPluginEnsurer
         return changed;
     }
 
-    /// <summary>ThirdRepoList 里没有这个地址就加一条开着的, 有但关着就打开; 返回有没有改动</summary>
-    private static bool EnsureRepo(JObject config, string repoUrl)
+    /// <summary>仓库列表里没有这个地址就加一条开着的, 有但关着就打开; 返回有没有改动</summary>
+    private static bool EnsureRepo(JObject config, string repoUrl, bool legacy)
     {
-        if (config["ThirdRepoList"]?["$values"] is not JArray repos)
+        var key = legacy ? "ThirdRepoList" : "RepoList";
+
+        if (GetList(config[key]) is not { } repos)
         {
             repos = new JArray();
-            config["ThirdRepoList"] = new JObject
-            {
-                ["$type"]   = "System.Collections.Generic.List`1[[Dalamud.Configuration.ThirdPartyRepoSettings, Dalamud]], System.Private.CoreLib",
-                ["$values"] = repos,
-            };
+            config[key] = legacy
+                              ? new JObject
+                              {
+                                  ["$type"]   = "System.Collections.Generic.List`1[[Dalamud.Configuration.ThirdPartyRepoSettings, Dalamud]], System.Private.CoreLib",
+                                  ["$values"] = repos,
+                              }
+                              : repos;
         }
 
         var mine = repos.OfType<JObject>().Where(x => string.Equals(x.Value<string>("Url")?.Trim(), repoUrl, StringComparison.OrdinalIgnoreCase)).ToList();
 
         if (mine.Count == 0)
         {
-            repos.Add(new JObject
-            {
-                ["$type"]     = "Dalamud.Configuration.ThirdPartyRepoSettings, Dalamud",
-                ["Url"]       = repoUrl,
-                ["IsEnabled"] = true,
-            });
+            repos.Add
+            (
+                legacy
+                    ? new JObject { ["$type"] = "Dalamud.Configuration.ThirdPartyRepoSettings, Dalamud", ["Url"] = repoUrl, ["IsEnabled"] = true }
+                    : new JObject { ["Url"] = repoUrl, ["Name"] = null, ["IsEnabled"] = true }
+            );
             return true;
         }
 
@@ -294,8 +381,8 @@ public static class DalamudPluginEnsurer
         return true;
     }
 
-    private static bool SameId(JObject plugin, string workingId) =>
-        string.Equals(plugin.Value<string>("WorkingPluginId"), workingId, StringComparison.OrdinalIgnoreCase);
+    private static bool SameText(JObject item, string key, string value) =>
+        string.Equals(item.Value<string>(key), value, StringComparison.OrdinalIgnoreCase);
 
     private static HttpClient CreateHttp()
     {
