@@ -102,6 +102,7 @@ internal static class DalamudAssetManager
         if (localVer == version && downloads.Count == 0)
         {
             Log.Information("[DASSET] 资源文件校验通过 ({Version})，跳过更新", version);
+            DalamudLegacyAssets.Ensure(baseDir, currentDir);
             return (currentDir, version);
         }
 
@@ -128,7 +129,7 @@ internal static class DalamudAssetManager
             {
                 var relativePath = Path.GetRelativePath(currentDir.FullName, file.FullName).Replace('\\', '/');
 
-                if (!manifestFileNames.Contains(relativePath))
+                if (!manifestFileNames.Contains(relativePath) && !DalamudLegacyAssets.Contains(relativePath))
                 {
                     Log.Information("[DASSET] 删除多余文件: {Path}", relativePath);
                     file.Delete();
@@ -141,6 +142,8 @@ internal static class DalamudAssetManager
                     dir.Delete();
             }
         }
+
+        DalamudLegacyAssets.Ensure(baseDir, currentDir);
 
         // 刷新 dev 缓存
         try
