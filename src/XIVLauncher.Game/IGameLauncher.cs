@@ -1,21 +1,11 @@
-using XIVLauncher.Core;
-
 namespace XIVLauncher.Game;
 
 public interface IGameLauncher
 {
-    RestartMonitor RestartMonitor { get; }
-
     FFXIVProcess? LaunchGame
     (
         GameLauncher.GameStarter startGame,
-        string                   sessionID,
-        string                   sndaID,
-        GameServerEndpoint       serverEndpoint,
-        string                   additionalArguments,
-        DirectoryInfo            gamePath,
-        bool                     encryptArguments,
-        DPIAwareness             dpiAwareness
+        GameLaunchOptions        options
     );
 
     Task<byte[]> DownloadAsLauncher

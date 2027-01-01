@@ -71,7 +71,7 @@ public sealed class DalamudConfirmedLocalTests : IDisposable
     }
 
     private DalamudUpdater OfflineUpdater() =>
-        new(Addon, Runtime, Assets, root.FullName, new HttpClient(new RefusingHandler()));
+        new(Addon, Runtime, new DirectoryInfo(Path.Combine(root.FullName, "cef")), Assets, new HttpClient(new RefusingHandler()));
 
     private static DalamudUpdater RunToEnd(DalamudUpdater updater)
     {
@@ -96,6 +96,36 @@ public sealed class DalamudConfirmedLocalTests : IDisposable
             "{}",
             new FixedGameVersion(gameVersion)
         );
+
+    /// <summary>连不上发行源时, Dalamud 要的 CEF 运行时本地有完整的一份就用它, 不完整就不给</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Offline_WithConfirmedLocal_UsesInstalledCefOnlyWhenComplete(bool complete)
+    {
+        const string CEF = "130.1.2";
+
+        var hash = Install();
+        new DalamudConfirmedLocal(VERSION, hash, RUNTIME, GAME).Write(Hooks);
+
+        var host = Directory.CreateDirectory(Path.Combine(Hooks.FullName, VERSION, "cefhost"));
+        File.WriteAllText(Path.Combine(host.FullName, "cef-runtime.version"), CEF);
+
+        var cef = Directory.CreateDirectory(Path.Combine(root.FullName, "cef", CEF));
+        Directory.CreateDirectory(Path.Combine(cef.FullName, "locales"));
+        File.WriteAllText(Path.Combine(cef.FullName, "version"), CEF);
+
+        foreach (var name in new[] { "chrome_elf.dll", "icudtl.dat", "v8_context_snapshot.bin", "resources.pak", "chrome_100_percent.pak", "locales/en-US.pak", "locales/zh-CN.pak" })
+            File.WriteAllText(Path.Combine(cef.FullName, name), "x");
+
+        if (complete)
+            File.WriteAllText(Path.Combine(cef.FullName, "libcef.dll"), "x");
+
+        var updater = RunToEnd(OfflineUpdater());
+
+        Assert.True(updater.UsingConfirmedLocal);
+        Assert.Equal(complete ? cef.FullName : null, updater.CEFRuntimeDirectory?.FullName);
+    }
 
     [Fact]
     public void Offline_WithConfirmedLocal_SameGame_IsReady()

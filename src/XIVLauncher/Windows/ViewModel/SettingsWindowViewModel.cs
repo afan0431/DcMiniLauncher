@@ -29,7 +29,6 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
         !string.IsNullOrWhiteSpace(GamePathWarningMessage);
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(OpenBackupToolCommand))]
     [NotifyCanExecuteChangedFor(nameof(OpenOriginalLauncherCommand))]
     public partial string GamePath { get; set; } = string.Empty;
 
@@ -304,15 +303,6 @@ public sealed partial class SettingsWindowViewModel : ObservableObject
     [RelayCommand]
     private void OpenGitHub() =>
         externalLaunchService.OpenURL(Links.REPO_URL);
-
-    [RelayCommand(CanExecute = nameof(CanOpenGamePathCommand))]
-    private void OpenBackupTool()
-    {
-        if (string.IsNullOrWhiteSpace(GamePath))
-            return;
-
-        externalLaunchService.OpenExecutable(Path.Combine(GamePath, "boot", "ffxivconfig64.exe"));
-    }
 
     [RelayCommand(CanExecute = nameof(CanOpenGamePathCommand))]
     private void OpenOriginalLauncher()

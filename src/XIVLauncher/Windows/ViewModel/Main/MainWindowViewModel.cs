@@ -13,15 +13,16 @@ using XIVLauncher.Application.News;
 using XIVLauncher.Core;
 using XIVLauncher.Core.Constants;
 using XIVLauncher.Game;
-using XIVLauncher.Login.Channels;
 using XIVLauncher.Login.Client;
+using XIVLauncher.Login.Exceptions;
 using XIVLauncher.Login.Models;
+using XIVLauncher.Login.Session;
 using XIVLauncher.Login.Workflow;
 using XIVLauncher.Settings;
 using XIVLauncher.Startup;
+using XIVLauncher.Windows.Dialogs;
 using XIVLauncher.Windows.Presenters;
 using XIVLauncher.Windows.Services;
-using XIVLauncher.Windows.Dialogs;
 using XIVLauncher.Windows.ViewModel.Main.Models;
 using XIVLauncher.Windows.ViewModel.Main.Services;
 using WpfApplication = System.Windows.Application;
@@ -41,6 +42,7 @@ internal partial class MainWindowViewModel : ObservableObject
     private readonly IDialogService         dialogService;
     private readonly IExternalLaunchService externalLaunchService;
     private readonly IGameLaunchUseCase     gameLaunchUseCase;
+    private readonly ILoginSessionService   loginSessionService;
     private readonly ILoginUseCase          loginUseCase;
     private readonly WPFLoginPresenter      loginPresenter;
     private readonly ISettingsStore         settingsStore;
@@ -56,6 +58,7 @@ internal partial class MainWindowViewModel : ObservableObject
         IAccountService          accountService,
         ICredentialService       credentialService,
         IDiagnosticsService      diagnosticsService,
+        ILoginSessionService     loginSessionService,
         ILoginUseCase            loginUseCase,
         WPFLoginPresenter        loginPresenter,
         IGameLaunchUseCase       gameLaunchUseCase,
@@ -78,6 +81,7 @@ internal partial class MainWindowViewModel : ObservableObject
         this.accountService        = accountService;
         this.credentialService     = credentialService;
         this.diagnosticsService    = diagnosticsService;
+        this.loginSessionService   = loginSessionService;
         this.loginUseCase          = loginUseCase;
         this.loginPresenter        = loginPresenter;
         this.gameLaunchUseCase     = gameLaunchUseCase;
@@ -94,7 +98,7 @@ internal partial class MainWindowViewModel : ObservableObject
         (
             settingsStore,
             accountService,
-            () => IsLoggingIn,
+            () => IsLoggingIn || IsLaunchingGame,
             (_, action) => loginUseCase.HandleLoginAction(action),
             loginUseCase.HandleGameClientFileTaskAsync,
             loginUseCase.CancelLogin,
@@ -112,7 +116,7 @@ internal partial class MainWindowViewModel : ObservableObject
             companionAppCoordinator,
             settingsStore,
             settings,
-            () => IsLoggingIn,
+            () => IsLoggingIn || IsLaunchingGame,
             ShowLoadingDialog,
             HideLoadingDialog,
             ActivateLauncher,
@@ -124,13 +128,13 @@ internal partial class MainWindowViewModel : ObservableObject
             accountService,
             dialogService,
             shortcutService,
-            appPaths,
-            CloseAccountSwitcher
+            appPaths
         );
         AccountSwitcher.AccountRemoved += OnAccountRemoved;
 
         DashboardPage = new DashboardViewModel
         (
+            () => IsLoggingIn || IsLaunchingGame,
             HandleStartGameFromDashboard,
             HandleSwitchAccount,
             HandleOpenDeviceProfile,
@@ -156,9 +160,13 @@ internal partial class MainWindowViewModel : ObservableObject
             DalamudStatus.RefreshCommandState();
         };
         settings.SettingsSaved += (_, _) => News.RefreshNow();
+
+        Appearance = new AppearancePanelViewModel(settingsStore);
     }
 
     public SettingsWindowViewModel Settings { get; }
+
+    public AppearancePanelViewModel Appearance { get; }
 
     public LoginPageViewModel LoginPage { get; }
 
@@ -334,9 +342,6 @@ internal partial class MainWindowViewModel : ObservableObject
     ) =>
         SnackbarRequested?.Invoke(message);
 
-    public void CloseAccountSwitcher() =>
-        IsAccountSwitcherOpen = false;
-
     [RelayCommand]
     private void AccountSwitcherButton() =>
         SwitchCard(LoginCardType.AccountSwitcher);
@@ -344,6 +349,10 @@ internal partial class MainWindowViewModel : ObservableObject
     #endregion
 
     #region 账号操作
+
+    private int accountFormSwitchDepth;
+
+    public bool IsSwitchingAccountForm => accountFormSwitchDepth > 0;
 
     public void SwitchAccount
     (
@@ -353,48 +362,58 @@ internal partial class MainWindowViewModel : ObservableObject
     {
         accountService.RefreshFromDatabase(account);
 
-        if (saveAsCurrent)
-            accountService.CurrentAccount = account;
+        accountFormSwitchDepth++;
 
-        var hasUnavailableSecrets = credentialService.HasUnavailableSecrets(account);
-
-        LoginPage.IsFastLogin = account.QuickLoginEnabled;
-        LoginPage.Password    = string.Empty;
-        LoginPasswordDisplayRequested?.Invoke(string.Empty);
-
-        switch (account.AccountType)
+        try
         {
-            case XIVAccountType.Sdo:
-                var nextLoginType = !hasUnavailableSecrets && !string.IsNullOrWhiteSpace(account.SdoPassword) ?
-                                        LoginType.Static :
-                                        LoginType.Slide;
+            if (saveAsCurrent)
+                accountService.CurrentAccount = account;
 
-                LoginPage.SelectLoginType(nextLoginType);
-                LoginPage.Username = account.UserName;
+            var hasUnavailableSecrets = credentialService.HasUnavailableSecrets(account);
 
-                if (nextLoginType != LoginType.Static)
-                    break;
+            LoginPage.IsTemporaryAccount = false;
+            LoginPage.IsFastLogin        = account.QuickLoginEnabled;
+            LoginPage.Password           = string.Empty;
+            LoginPasswordDisplayRequested?.Invoke(string.Empty);
 
-                LoginPasswordDisplayRequested?.Invoke(PRESUDO_PASSWORD);
-                LoginPage.Password = PRESUDO_PASSWORD;
+            switch (account.AccountType)
+            {
+                case XIVAccountType.Sdo:
+                    var nextLoginType = !hasUnavailableSecrets && !string.IsNullOrWhiteSpace(account.SdoPassword) ?
+                                            LoginType.Static :
+                                            LoginType.Slide;
 
-                break;
+                    LoginPage.SelectLoginType(nextLoginType);
+                    LoginPage.Username = account.UserName;
 
-            case XIVAccountType.WeGame:
-                LoginPage.SelectLoginType(LoginType.WeGame);
-                LoginPage.Username = account.WeGameLoginAccount;
+                    if (nextLoginType != LoginType.Static)
+                        break;
 
-                if (!hasUnavailableSecrets && !string.IsNullOrWhiteSpace(account.WeGameQuickLoginSecret))
-                {
                     LoginPasswordDisplayRequested?.Invoke(PRESUDO_PASSWORD);
                     LoginPage.Password = PRESUDO_PASSWORD;
 
                     break;
-                }
 
-                LoginPage.IsReadWegameInfo = false;
+                case XIVAccountType.WeGame:
+                    LoginPage.SelectLoginType(LoginType.WeGame);
+                    LoginPage.Username = account.WeGameLoginAccount;
 
-                break;
+                    if (!hasUnavailableSecrets && !string.IsNullOrWhiteSpace(account.WeGameQuickLoginSecret))
+                    {
+                        LoginPasswordDisplayRequested?.Invoke(PRESUDO_PASSWORD);
+                        LoginPage.Password = PRESUDO_PASSWORD;
+
+                        break;
+                    }
+
+                    LoginPage.IsReadWegameInfo = false;
+
+                    break;
+            }
+        }
+        finally
+        {
+            accountFormSwitchDepth--;
         }
     }
 
@@ -469,34 +488,56 @@ internal partial class MainWindowViewModel : ObservableObject
         if (oauth == null)
             return;
 
-        RefreshDashboardAccountInfo(oauth.InputUserID);
+        RefreshDashboardAccountInfo(ResolveDashboardAccount(), oauth.InputUserID);
         RefreshGameVersion();
+    }
+
+    private XIVAccount? ResolveDashboardAccount()
+    {
+        var context = CurrentGameLaunchContext;
+        if (context == null || context.IsTemporarySession)
+            return null;
+
+        return accountService.FindAccount(context.LoginResult.OAuthLogin?.InputUserID, context.AccountType);
     }
 
     private void RefreshDashboardAccountInfo
     (
-        string? fallbackAccountName = null
+        XIVAccount? account,
+        string?     fallbackAccountName
     )
     {
-        var account = accountService.CurrentAccount;
+        var context            = CurrentGameLaunchContext;
+        var isTemporarySession = context?.IsTemporarySession == true;
         var accountName = string.IsNullOrWhiteSpace(account?.UserName) ?
                               fallbackAccountName ?? string.Empty :
                               account.UserName;
-        var hasRemark = !string.IsNullOrWhiteSpace(account?.UserDefinedName);
+        var hasRemark = !isTemporarySession && !string.IsNullOrWhiteSpace(account?.UserDefinedName);
 
-        DashboardPage.AccountName = accountName;
+        var temporaryBadgeText = string.Empty;
+
+        if (isTemporarySession)
+        {
+            temporaryBadgeText = string.IsNullOrWhiteSpace(context?.AreaName) ?
+                                     "临时账号" :
+                                     $"临时账号 · {context.AreaName}";
+        }
+
+        DashboardPage.IsTemporarySession        = isTemporarySession;
+        DashboardPage.TemporarySessionBadgeText = temporaryBadgeText;
+        DashboardPage.AccountName               = accountName;
         DashboardPage.AccountDisplayName = hasRemark ?
                                                account!.UserDefinedName :
                                                accountName;
         DashboardPage.HasAccountRemark = hasRemark;
         DashboardPage.ProfileImage = account != null ?
                                          AccountSwitcherEntry.GetProfileImage(account) :
-                                         AccountSwitcherEntry.GetDefaultProfileImage();
+                                         null;
     }
 
     private void HandleOpenAccountProfile()
     {
-        var account = accountService.CurrentAccount;
+        var account = ResolveDashboardAccount();
         if (account == null)
             return;
 
@@ -509,7 +550,7 @@ internal partial class MainWindowViewModel : ObservableObject
             AccountSwitcherEntry.SaveCustomProfileImage(account, profileImagePath);
 
         accountService.Save();
-        RefreshDashboardAccountInfo(account.UserName);
+        RefreshDashboardAccountInfo(account, account.UserName);
         AccountSwitcher.RefreshEntries(accountService.CurrentAccountID, false);
     }
 
@@ -528,10 +569,11 @@ internal partial class MainWindowViewModel : ObservableObject
         LoginAfterAction action
     )
     {
-        if (CurrentGameLaunchContext == null)
+        if (IsLaunchingGame || CurrentGameLaunchContext is not { } launchContext)
             return;
 
-        IsEnabled = false;
+        IsLaunchingGame = true;
+        IsEnabled       = false;
 
         if (action == LoginAfterAction.Start && DashboardPage.IsGameUpdateAvailable)
         {
@@ -548,7 +590,7 @@ internal partial class MainWindowViewModel : ObservableObject
                     }
                     finally
                     {
-                        RestoreDashboardAfterStart();
+                        RestoreDashboardAfterStart(null);
                     }
                 }
             );
@@ -561,7 +603,7 @@ internal partial class MainWindowViewModel : ObservableObject
             {
                 try
                 {
-                    var shouldExit = await gameLaunchUseCase.LaunchGameWithRetryLoopAsync(CurrentGameLaunchContext, action).ConfigureAwait(false);
+                    var shouldExit = await gameLaunchUseCase.LaunchGameWithRetryLoopAsync(launchContext, action).ConfigureAwait(false);
 
                     if (shouldExit && settingsStore.Settings.Game.ExitLauncherWhenGameExit)
                         Environment.Exit(0);
@@ -572,7 +614,7 @@ internal partial class MainWindowViewModel : ObservableObject
                 }
                 finally
                 {
-                    RestoreDashboardAfterStart();
+                    RestoreDashboardAfterStart(launchContext);
                 }
             }
         );
@@ -589,7 +631,7 @@ internal partial class MainWindowViewModel : ObservableObject
 
     private void HandleOpenDeviceProfile()
     {
-        var account = accountService.CurrentAccount;
+        var account = ResolveDashboardAccount();
         if (account == null)
             return;
 
@@ -603,17 +645,22 @@ internal partial class MainWindowViewModel : ObservableObject
         string appID
     )
     {
+        var launchContext = CurrentGameLaunchContext;
+
+        if (launchContext == null)
+        {
+            await dialogService.ShowErrorAsync("无法打开已登录的官方网站：当前登录上下文不存在", "打开官方网站失败").ConfigureAwait(true);
+            return;
+        }
+
         try
         {
-            var oauth = CurrentGameLaunchContext?.LoginResult.OAuthLogin ?? throw new InvalidOperationException("当前登录上下文不存在");
-
-            if (string.IsNullOrWhiteSpace(oauth.TGT) || string.IsNullOrWhiteSpace(oauth.GUID) || oauth.DeviceProfile == null)
-                throw new InvalidOperationException("当前登录会话不支持网页单点登录");
-
-            var loginContext = new LoginChannelContext(oauth.DeviceProfile);
-            var loginURI     = await loginContext.GetWebLoginURIAsync(oauth.TGT, oauth.GUID, serviceURL, appID).ConfigureAwait(false);
-
+            var loginURI = await loginSessionService.AcquireWebLoginURIAsync(launchContext, serviceURL, appID).ConfigureAwait(false);
             externalLaunchService.OpenURL(loginURI.AbsoluteUri);
+        }
+        catch (LoginSessionExpiredException ex)
+        {
+            HandleExpiredSession(launchContext, ex.Message);
         }
         catch (Exception ex)
         {
@@ -648,15 +695,62 @@ internal partial class MainWindowViewModel : ObservableObject
         _ = Task.Run(() => gameLaunchUseCase.StartGameAsync(fakeContext, false, false, false));
     }
 
-    private void RestoreDashboardAfterStart() =>
+    private void RestoreDashboardAfterStart(GameLaunchContext? launchedContext) =>
         loginPresenter.Invoke
         (() =>
             {
-                IsEnabled = true;
+                IsLaunchingGame = false;
+                IsEnabled       = true;
                 ActivateLauncher();
+
+                if (launchedContext == null)
+                {
+                    if (CurrentGameLaunchContext != null)
+                        SwitchCard(LoginCardType.Dashboard, false);
+
+                    return;
+                }
+
+                if (!ReferenceEquals(CurrentGameLaunchContext, launchedContext))
+                    return;
+
+                if (launchedContext.IsSessionExpired)
+                {
+                    ReturnToLoginAfterSessionExpired("登录会话已过期，请重新登录");
+                    return;
+                }
+
+                RefreshDashboardAccountInfo(ResolveDashboardAccount(), launchedContext.LoginResult.OAuthLogin?.InputUserID);
                 SwitchCard(LoginCardType.Dashboard, false);
             }
         );
+
+    private void HandleExpiredSession
+    (
+        GameLaunchContext expiredContext,
+        string            message
+    ) =>
+        loginPresenter.Invoke
+        (() =>
+            {
+                if (!ReferenceEquals(CurrentGameLaunchContext, expiredContext))
+                    return;
+
+                ReturnToLoginAfterSessionExpired(message);
+            }
+        );
+
+    private void ReturnToLoginAfterSessionExpired
+    (
+        string message
+    )
+    {
+        CurrentGameLaunchContext = null;
+        SwitchCard(LoginCardType.MainPage);
+        AccountSwitcher.RefreshEntries(accountService.CurrentAccountID, false);
+        SwitchToCurrentAccount();
+        ShowSnackbar(message);
+    }
 
     private void ShowUnexpectedException
     (
@@ -823,9 +917,27 @@ internal partial class MainWindowViewModel : ObservableObject
             if (!SetProperty(ref field, value))
                 return;
 
-            LoginPage.RefreshCommandStates();
-            InjectPage.RefreshCommandStates();
+            RefreshCommandStates();
         }
+    }
+
+    public bool IsLaunchingGame
+    {
+        get;
+        private set
+        {
+            if (!SetProperty(ref field, value))
+                return;
+
+            RefreshCommandStates();
+        }
+    }
+
+    private void RefreshCommandStates()
+    {
+        LoginPage.RefreshCommandStates();
+        InjectPage.RefreshCommandStates();
+        DashboardPage.RefreshCommandStates();
     }
 
     [ObservableProperty]
@@ -843,9 +955,6 @@ internal partial class MainWindowViewModel : ObservableObject
 
     [ObservableProperty]
     public partial bool IsLoadingDialogOpen { get; set; }
-
-    [ObservableProperty]
-    public partial bool IsAccountSwitcherOpen { get; set; }
 
     [ObservableProperty]
     public partial string LoadingDialogMessage { get; set; } = string.Empty;

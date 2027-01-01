@@ -18,10 +18,12 @@ using XIVLauncher.Core.Constants;
 using XIVLauncher.Dalamud;
 using XIVLauncher.Game;
 using XIVLauncher.Login.Client;
+using XIVLauncher.Login.Session;
 using XIVLauncher.Login.WeGame;
 using XIVLauncher.Login.Workflow;
 using XIVLauncher.Settings;
 using XIVLauncher.Support;
+using XIVLauncher.Themes;
 using XIVLauncher.Windows;
 using XIVLauncher.Windows.Main;
 using XIVLauncher.Windows.Presenters;
@@ -51,10 +53,7 @@ internal sealed class StartupHost
 
     private CommandLineOptions commandLineOptions = new();
 
-    public StartupContext Context { get; } = new()
-    {
-        Dispatcher = dispatcher
-    };
+    public StartupContext Context { get; } = new();
 
     public IServiceProvider Services { get; private set; } = null!;
 
@@ -76,6 +75,9 @@ internal sealed class StartupHost
 
         var appPaths      = AppPaths.Create(commandLineOptions.RoamingPath);
         var settingsStore = InitializeLogging(appPaths);
+        var uiSettings    = settingsStore.Settings.UI;
+        dispatcher.Invoke(() => ThemeManager.Apply(uiSettings.AppearanceMode, uiSettings.Accent, uiSettings.CustomAccentColor));
+
         var patchPaths    = appPaths.WithPatchPath(settingsStore.Settings.Game.PatchPath);
 
         ApplyCommandLineOverrides(settingsStore);
@@ -214,7 +216,7 @@ internal sealed class StartupHost
         services.AddSingleton(Context);
         services.AddSingleton(appPaths);
         services.AddSingleton(settingsStore);
-        services.AddSingleton<IAccountSettingsStore>(serviceProvider => serviceProvider.GetRequiredService<ISettingsStore>().Settings);
+        services.AddSingleton<IAccountSettingsStore>(serviceProvider => serviceProvider.GetRequiredService<ISettingsStore>());
 
         services.AddSingleton<AccountRepository>();
         services.AddSingleton<ICredentialService, CredentialService>();
@@ -222,6 +224,7 @@ internal sealed class StartupHost
         services.AddSingleton<IAccountService, AccountService>();
 
         services.AddSingleton<ILoginClient, LoginClient>();
+        services.AddSingleton<ILoginSessionService, LoginSessionService>();
         services.AddSingleton<IWeGameTokenCaptureCoordinator, WeGameTokenCaptureCoordinator>();
         services.AddSingleton<LoginWorkflowService>();
         services.AddSingleton<IGameLauncher, GameLauncher>();
@@ -240,6 +243,7 @@ internal sealed class StartupHost
         services.AddSingleton<LauncherUpdateService>();
         services.AddSingleton<CompanionAppCoordinator>();
         services.AddSingleton<DalamudLaunchCoordinator>();
+        services.AddSingleton<GameSessionBridgeCoordinator>();
         services.AddSingleton<GameUpdateMonitorService>();
 
         services.AddSingleton<GameFreshInstallHandler>();
@@ -378,8 +382,8 @@ internal sealed class StartupHost
     )
     {
         var updateService = Services.GetRequiredService<LauncherUpdateService>();
+        var presenter = Services.GetRequiredService<WPFUpdatePresenter>();
         updateService.BlockedReason = UpdateOrchestrator.BlockedReason;
-        var presenter     = Services.GetRequiredService<WPFUpdatePresenter>();
 
         LauncherUpdateOutcome outcome;
 
@@ -415,6 +419,7 @@ internal sealed class StartupHost
         (
             new DirectoryInfo(Path.Combine(appPaths.RoamingPath, "addon")),
             new DirectoryInfo(Path.Combine(appPaths.RoamingPath, "runtime")),
+            new DirectoryInfo(Path.Combine(appPaths.RoamingPath, "webRuntimes", "cef")),
             new DirectoryInfo(Path.Combine(appPaths.RoamingPath, "dalamudAssets")),
             new DirectoryInfo(appPaths.RoamingPath),
             new DirectoryInfo(appPaths.RoamingPath),

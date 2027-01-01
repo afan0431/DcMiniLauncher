@@ -1,12 +1,10 @@
 using System.Diagnostics;
 using System.Windows;
-using System.Windows.Interop;
-using System.Windows.Media;
-using System.Windows.Media.Animation;
 using Microsoft.Extensions.DependencyInjection;
 using Serilog;
 using XIVLauncher.CatHost;
 using XIVLauncher.Startup;
+using XIVLauncher.Themes;
 using XIVLauncher.Windows.Dialogs;
 using XIVLauncher.Windows.Main;
 using XIVLauncher.Windows.Services;
@@ -22,9 +20,6 @@ public partial class App
 
     public App()
     {
-        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
-        Timeline.DesiredFrameRateProperty.OverrideMetadata(typeof(Timeline), new(60));
-
         try
         {
             AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
@@ -56,6 +51,8 @@ public partial class App
 
         try
         {
+            ThemeManager.Apply();
+
             startupHost = new(Dispatcher);
 
             try
@@ -93,6 +90,12 @@ public partial class App
         MainWindow = mainWindow;
 
         await mainWindow.InitializeAsync();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        ThemeManager.Shutdown();
+        base.OnExit(e);
     }
 
     private void OnUnobservedTaskException

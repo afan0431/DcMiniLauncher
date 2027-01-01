@@ -21,6 +21,9 @@ public interface IDalamudUpdater
     /// <summary>资源目录; 还没准备好时为 null</summary>
     DirectoryInfo? AssetDirectory { get; }
 
+    /// <summary>CEF（WebView）运行时目录; 这一版 Dalamud 不需要或还没准备好时为 null</summary>
+    DirectoryInfo? CEFRuntimeDirectory => null;
+
     /// <summary>等本次更新结束</summary>
     Task WaitForCompletionAsync();
 

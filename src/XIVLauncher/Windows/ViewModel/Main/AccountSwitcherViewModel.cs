@@ -1,7 +1,5 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Drawing;
-using System.Drawing.Imaging;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -11,6 +9,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using XIVLauncher.Accounts;
 using XIVLauncher.Core;
+using XIVLauncher.Themes;
 using XIVLauncher.Windows.Dialogs;
 using XIVLauncher.Windows.Services;
 using XIVLauncher.Windows.ViewModel.Main.Models;
@@ -102,22 +101,19 @@ internal sealed partial class AccountSwitcherViewModel : ObservableObject
     private readonly AppPaths         appPaths;
     private readonly IDialogService   dialogService;
     private readonly IShortcutService shortcutService;
-    private readonly Action?          requestClose;
 
     public AccountSwitcherViewModel
     (
         IAccountService  accountService,
         IDialogService   dialogService,
         IShortcutService shortcutService,
-        AppPaths         appPaths,
-        Action?          requestClose = null
+        AppPaths         appPaths
     )
     {
         this.accountService  = accountService;
         this.dialogService   = dialogService;
         this.shortcutService = shortcutService;
         this.appPaths        = appPaths;
-        this.requestClose    = requestClose;
 
         RefreshEntries();
     }
@@ -178,8 +174,6 @@ internal sealed partial class AccountSwitcherViewModel : ObservableObject
         if (selectedEntry == null)
             return;
 
-        requestClose?.Invoke();
-
         if (!dialogService.ShowProfilePictureInput(selectedEntry.Account, out var profileImagePath))
             return;
 
@@ -203,7 +197,6 @@ internal sealed partial class AccountSwitcherViewModel : ObservableObject
             return;
 
         var account = FindTrackedAccount(selectedEntry.Account);
-        requestClose?.Invoke();
         var changed = dialogService.ShowAccountDeviceProfileSettings(account);
         if (changed)
             RefreshEntries(SelectedEntry?.Account.ID);
@@ -312,63 +305,6 @@ internal sealed partial class AccountSwitcherViewModel : ObservableObject
         !string.IsNullOrWhiteSpace(account.WeGameQuickLoginSecret) ||
         !string.IsNullOrWhiteSpace(account.SdoQuickLoginSecret);
 
-    private static Bitmap BitmapSourceToBitmap
-    (
-        BitmapSource bitmapSource
-    )
-    {
-        using var outputStream = new MemoryStream();
-
-        BitmapEncoder encoder = new BmpBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bitmapSource));
-        encoder.Save(outputStream);
-
-        using var bitmap = new Bitmap(outputStream);
-        return new Bitmap(bitmap);
-    }
-
-    private static void SaveAsIcon
-    (
-        Bitmap sourceBitmap,
-        string filePath
-    )
-    {
-        using var stream = new FileStream(filePath, FileMode.Create);
-
-        stream.WriteByte(0);
-        stream.WriteByte(0);
-        stream.WriteByte(1);
-        stream.WriteByte(0);
-        stream.WriteByte(1);
-        stream.WriteByte(0);
-
-        stream.WriteByte((byte)sourceBitmap.Width);
-        stream.WriteByte((byte)sourceBitmap.Height);
-        stream.WriteByte(0);
-        stream.WriteByte(0);
-        stream.WriteByte(0);
-        stream.WriteByte(0);
-        stream.WriteByte(32);
-        stream.WriteByte(0);
-
-        stream.WriteByte(0);
-        stream.WriteByte(0);
-        stream.WriteByte(0);
-        stream.WriteByte(0);
-
-        stream.WriteByte(22);
-        stream.WriteByte(0);
-        stream.WriteByte(0);
-        stream.WriteByte(0);
-
-        sourceBitmap.Save(stream, ImageFormat.Png);
-
-        var dataLength = stream.Length - 22;
-        stream.Seek(14, SeekOrigin.Begin);
-        stream.WriteByte((byte)dataLength);
-        stream.WriteByte((byte)(dataLength >> 8));
-    }
-
     private string ResolveShortcutIconPath
     (
         AccountSwitcherEntry entry
@@ -377,21 +313,17 @@ internal sealed partial class AccountSwitcherViewModel : ObservableObject
         var launcherPath = AppPaths.ResolveExecutablePath();
 
         if (!AccountSwitcherEntry.TryGetCustomProfileImagePath(entry.Account, out var customProfileImagePath))
-            return launcherPath;
+            return ThemeManager.ResolveShortcutIconPath(appPaths.RoamingPath, launcherPath);
 
         if (string.Equals(Path.GetExtension(customProfileImagePath), ".ico", StringComparison.OrdinalIgnoreCase))
             return customProfileImagePath;
 
         if (entry.ProfileImage is not BitmapSource bitmapSource)
-            return launcherPath;
+            return ThemeManager.ResolveShortcutIconPath(appPaths.RoamingPath, launcherPath);
 
         var iconDirectory = Path.Combine(appPaths.RoamingPath, "profileIcons");
-        Directory.CreateDirectory(iconDirectory);
-
-        var iconFileName = $"{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(entry.Account.ID)))}.ico";
-        var iconPath     = Path.Combine(iconDirectory, iconFileName);
-        SaveAsIcon(BitmapSourceToBitmap(bitmapSource), iconPath);
-        return iconPath;
+        var accountKey    = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(entry.Account.ID)));
+        return IconFileHelper.SaveIconFile(bitmapSource, iconDirectory, accountKey, cleanupOldFiles: true);
     }
 
     private XIVAccount FindTrackedAccount

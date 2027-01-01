@@ -3,7 +3,7 @@
         <Product>XIVLauncherCN (Soil)</Product>
         <AssemblyTitle>XIVLauncherCN (Soil)</AssemblyTitle>
         <Description>Custom launcher for the most critically acclaimed MMO's CN server.</Description>
-        <VersionPrefix>3.0.5</VersionPrefix>
+        <VersionPrefix>3.1.5</VersionPrefix>
     </PropertyGroup>
 
     <PropertyGroup>
@@ -20,8 +20,7 @@
 
     <!-- Assets -->
     <ItemGroup>
-        <Resource Include="Resources\*.*"/>
-        <Resource Include="Resources\Fonts\*.ttf"/>
+        <Resource Include="Resources\logo.png"/>
     </ItemGroup>
 
     <PropertyGroup>
@@ -40,25 +39,10 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <Resource Remove="Resources\aria2c-xl.exe"/>
-        <Resource Remove="Resources\CHANGELOG.txt"/>
-        <Resource Remove="Resources\COPYING.aria2"/>
-        <Resource Remove="Resources\LICENSE.txt"/>
-    </ItemGroup>
-
-    <ItemGroup>
         <Content Include="Resources\CHANGELOG.txt">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </Content>
-        <Content Include="Resources\Fonts\LICENSE.HarmonyOSSans.txt">
-            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-        </Content>
-        <Content Include="Resources\LICENSE.txt">
-            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-        </Content>
-        <Resource Remove="Resources\7zr.exe"/>
-        <None Remove="Resources\7zr.exe"/>
-        <Content Include="Resources\7zr.exe">
+        <Content Include="..\..\LICENSE" Link="Resources\LICENSE.txt">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </Content>
     </ItemGroup>
@@ -90,7 +74,6 @@
     <ItemGroup>
         <ProjectReference Include="..\XIVLauncher.Accounts\XIVLauncher.Accounts.csproj"/>
         <ProjectReference Include="..\XIVLauncher.Application\XIVLauncher.Application.csproj"/>
-        <ProjectReference Include="..\XIVLauncher.ArgReader\XIVLauncher.ArgReader.csproj"/>
         <ProjectReference Include="..\XIVLauncher.Core\XIVLauncher.Core.csproj"/>
         <ProjectReference Include="..\XIVLauncher.Dalamud\XIVLauncher.Dalamud.csproj"/>
         <ProjectReference Include="..\XIVLauncher.Game\XIVLauncher.Game.csproj"/>

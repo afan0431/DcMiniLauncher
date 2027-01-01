@@ -198,7 +198,7 @@ public partial class App
         var settings = settingsStore.Settings;
         var paths    = AppRuntime.Paths.WithPatchPath(settings.Game.PatchPath);
 
-        var accountManager = CatAccounts.Open(settings, paths);
+        var accountManager = CatAccounts.Open(settingsStore, paths);
         var credResult     = await accountManager.InitializeCredProviderAsync(settings.Account.CredType).ConfigureAwait(false);
 
         if (!credResult.Succeeded)
@@ -217,6 +217,7 @@ public partial class App
             (
                 new DirectoryInfo(Path.Combine(AppRuntime.Paths.RoamingPath, "addon")),
                 new DirectoryInfo(Path.Combine(AppRuntime.Paths.RoamingPath, "runtime")),
+                new DirectoryInfo(Path.Combine(AppRuntime.Paths.RoamingPath, "webRuntimes", "cef")),
                 new DirectoryInfo(Path.Combine(AppRuntime.Paths.RoamingPath, "dalamudAssets")),
                 new DirectoryInfo(AppRuntime.Paths.RoamingPath),
                 new DirectoryInfo(AppRuntime.Paths.RoamingPath),

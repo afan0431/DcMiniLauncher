@@ -20,6 +20,7 @@ public partial class SettingsWindow
     private SettingsWindowViewModel ViewModel => (SettingsWindowViewModel)DataContext;
 
     private readonly IDialogService dialogService;
+    private bool isSaving;
 
     internal SettingsWindow(SettingsWindowViewModel viewModel, IDialogService dialogService)
     {
@@ -48,18 +49,42 @@ public partial class SettingsWindow
 
     private async void AcceptButton_Click(object sender, RoutedEventArgs e)
     {
+        if (isSaving)
+            return;
+
+        isSaving  = true;
+        IsEnabled = false;
         try
         {
             if (!await ViewModel.SaveToSettingsAsync())
                 return;
 
+            isSaving = false;
             Close();
         }
         catch (Exception ex)
         {
             Log.Error(ex, "保存设置失败");
+            isSaving  = false;
+            IsEnabled = true;
             await dialogService.ShowWarningAsync($"保存设置失败：{ex.Message}", owner: this);
         }
+        finally
+        {
+            isSaving  = false;
+            IsEnabled = true;
+        }
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (isSaving)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        base.OnClosing(e);
     }
 
     private void CompanionAppListView_OnMouseUp(object sender, MouseButtonEventArgs e)

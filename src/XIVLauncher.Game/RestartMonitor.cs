@@ -125,6 +125,68 @@ public class RestartMonitor
             Log.Error("重启游戏失败");
     }
 
+    public static async Task<Process?> WaitForGameExitAndCaptureCrashHandlerAsync
+    (
+        FFXIVProcess      gameProcess,
+        CancellationToken cancellationToken = default
+    )
+    {
+        // 必须在游戏存活时就抓住崩溃处理器句柄: 重启 / 杀死路径下它终止游戏后会立即退出,
+        // 等游戏退出再去找会与其退出竞态
+        var crashHandler = await TryAcquireCrashHandlerAsync(gameProcess, CrashHandlerDiscoveryTimeout, cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            await gameProcess.UnderlyingProcess.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            return crashHandler;
+        }
+        catch
+        {
+            crashHandler?.Dispose();
+            throw;
+        }
+    }
+
+    public static async Task<RestartOptions?> WaitForRestartDecisionAsync
+    (
+        Process?          crashHandler,
+        RestartOptions    defaultRestartOptions,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (crashHandler == null)
+        {
+            Log.Information("游戏进程退出, 未检测到 Dalamud 崩溃处理器, 不接管重启");
+            return null;
+        }
+
+        using (crashHandler)
+        {
+            // 崩溃处理器在终止游戏后才退出, 其退出码即重启决策
+            // 崩溃对话框可能长时间停留等待用户选择, 故此处无限等待(可取消)
+            await crashHandler.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+
+            var exitCode = (uint)crashHandler.ExitCode;
+
+            if (MapRestartDecision(exitCode, defaultRestartOptions) is not { } restartOptions)
+            {
+                Log.Information("Dalamud 崩溃处理器未请求重启, 退出码: 0x{ExitCode:X}", exitCode);
+                return null;
+            }
+
+            Log.Information
+            (
+                "Dalamud 崩溃处理器请求重启, 退出码: 0x{ExitCode:X}, 模式: 禁用 Dalamud = {ForceNoDalamud}, 禁用第三方插件 = {NoThirdPlugins}, 禁用全部插件 = {NoPlugins}",
+                exitCode,
+                restartOptions.ForceNoDalamud,
+                restartOptions.NoThirdPlugins,
+                restartOptions.NoPlugins
+            );
+
+            return restartOptions;
+        }
+    }
+
     /// <summary>
     ///     无人值守: 「游戏退出」与「崩溃处理器弹出对话框」竞速, 先到者开始计时。
     ///     返回 true = 崩溃处理器已自己退出、游戏也已结束（可读退出码做重启决定）; false = 超时或要求停止, 已结束崩溃处理器（和还活着的游戏）, 按不重启处理。

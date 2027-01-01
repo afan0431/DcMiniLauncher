@@ -32,6 +32,9 @@ internal sealed class UiGameLaunchExtension
     private readonly InjectionOptionsViewModel injectionOptions = injectionOptions;
     private readonly IDialogService            dialogService    = dialogService;
 
+    /// <summary>崩溃重开时旧游戏那次会话留给下一次会话的占用, 重开期间不松手</summary>
+    private IDisposable? restartGuard;
+
     /// <inheritdoc />
     public IGameLaunchSession Begin(GameLaunchContext context) =>
         new Session(this, context);
@@ -53,6 +56,8 @@ internal sealed class UiGameLaunchExtension
             // 起游戏到写好守护记录之间不交接（Cat 工作台请交接时回 busy）
             starting = CatUiGuard.Current.BeginStarting();
 
+            gameGuard = Interlocked.Exchange(ref owner.restartGuard, null);
+
             // 点启动这一刻启动页上选的卡（连同当时显示的来源）
             minionSelection = owner.injectionOptions.Minion.CurrentSelection;
         }
@@ -69,7 +74,7 @@ internal sealed class UiGameLaunchExtension
             Log.Information("[GameLaunch] 本次启动的游戏内代理: {InGameAgents}", context.InGameAgents);
 
             // 守着这个游戏直到它退出; 期间别的启动器不应用更新（更新会把本进程结束）
-            gameGuard = GameGuardPresence.Hold();
+            gameGuard ??= GameGuardPresence.Hold();
 
             var withMinion = context.InGameAgents.HasFlag(InGameAgents.Minion);
 
@@ -103,6 +108,10 @@ internal sealed class UiGameLaunchExtension
             var restarting = CatUiGuard.Current.BeginStarting();
 
             canRestart = CatUiGuard.Current.Leave(exited.ProcessID);
+
+            if (canRestart)
+                Interlocked.Exchange(ref owner.restartGuard, GameGuardPresence.Hold())?.Dispose();
+
             return restarting;
         }
 
@@ -172,7 +181,7 @@ internal sealed class UiGameLaunchExtension
                     return null;
                 }
 
-                var accountName = owner.accountService.CurrentAccount?.UserName ?? string.Empty;
+                var accountName = (context.IsTemporarySession ? context.LoginResult.OAuthLogin?.InputUserID : owner.accountService.CurrentAccount?.UserName) ?? string.Empty;
 
                 (var reserveError, reserved) = await CatMinionReservations.ReserveAsync(minion, process, accountName, SafeProcessStartedAt).ConfigureAwait(false);
 
@@ -213,7 +222,9 @@ internal sealed class UiGameLaunchExtension
         private CatUiGuardGame NewUiGuardGame(GameLaunchStarted started, CatMinionLaunch? minion)
         {
             var process  = started.Process.UnderlyingProcess;
-            var userName = owner.accountService.CurrentAccount?.UserName ?? string.Empty;
+
+            // 临时账号不在账号库里, 接管的进程找不到它: 账号名留空, 不写守护记录, 这个游戏不交接
+            var userName = context.IsTemporarySession ? string.Empty : owner.accountService.CurrentAccount?.UserName ?? string.Empty;
 
             return new CatUiGuardGame
             {

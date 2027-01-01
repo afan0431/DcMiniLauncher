@@ -40,7 +40,7 @@ internal sealed class CatLocalApiHost(ICatLocalEndpoints? endpoints) : IDisposab
 
         for (var attempt = 1; attempt <= (port == null ? RANDOM_PORT_ATTEMPTS : 1); attempt++)
         {
-            var candidate = port ?? APIHelper.GetAvailablePort();
+            var candidate = port ?? CatPorts.GetAvailable();
             var created   = new CatLocalListener(candidate, endpoints);
 
             if (await created.StartAsync(ListenTimeout).ConfigureAwait(false))

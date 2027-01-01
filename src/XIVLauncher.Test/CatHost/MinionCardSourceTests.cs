@@ -511,6 +511,23 @@ public sealed class MinionCardSourceTests : IDisposable
         Assert.Contains("读取工作台卡文件失败", logs.All);
     }
 
+    /// <summary>设置每保存一次就换成新对象: 保存之后再选的卡要写进新对象, 不能写进作废的旧对象</summary>
+    [Fact]
+    public void Picker_AfterSettingsReplaced_WritesToCurrentSettings()
+    {
+        WriteWorkbenchFile(WorkbenchJson());
+
+        var old     = LoadSettings();
+        var current = old;
+        var picker  = new MinionPickerViewModel(() => current, Load, () => CnRoots);
+        picker.Refresh();
+
+        current             = LoadSettings();
+        picker.SelectedCard = picker.Cards.First(x => x.Fingerprint == MinionCards.Fingerprint(KEYCODE_A));
+
+        Assert.Equal(MinionCards.Fingerprint(KEYCODE_A), current.Minion.CardFingerprint);
+    }
+
     private MinionCardChoices Load() =>
         MinionCardSource.Load(CardsPath, InstallPath);
 
@@ -527,7 +544,7 @@ public sealed class MinionCardSourceTests : IDisposable
         new();
 
     private MinionPickerViewModel Picker(LauncherSettings settings) =>
-        new(settings, Load, () => CnRoots);
+        new(() => settings, Load, () => CnRoots);
 
     private static object WorkbenchJson() =>
         new

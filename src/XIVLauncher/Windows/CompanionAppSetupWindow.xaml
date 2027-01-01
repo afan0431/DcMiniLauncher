@@ -10,17 +10,13 @@
         Title="配置伴随程序" Width="550"
         SizeToContent="Height"
         WindowStartupLocation="CenterScreen"
-        Icon="pack://application:,,,/Resources/dalamud_icon.ico" ResizeMode="NoResize"
+        Icon="{DynamicResource App.Image.Logo}" ResizeMode="NoResize"
         TextElement.Foreground="{DynamicResource MaterialDesign.Brush.Foreground}"
         Background="{DynamicResource MaterialDesign.Brush.Background}"
         d:DataContext="{d:DesignInstance viewModel:CompanionAppSetupWindowViewModel}">
 
     <components:ChromeWindow.Resources>
         <ResourceDictionary>
-            <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="pack://application:,,,/Xaml/Components/WindowAnimations.xaml" />
-            </ResourceDictionary.MergedDictionaries>
-
             <Style x:Key="AnimatedRaisedButton" TargetType="Button"
                    BasedOn="{StaticResource MaterialDesignRaisedButton}">
                 <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
@@ -110,7 +106,7 @@
                         Width="100"
                         HorizontalAlignment="Right"
                         Style="{StaticResource AnimatedRaisedButton}"
-                        materialDesign:ButtonAssist.CornerRadius="8" />
+                        materialDesign:ButtonAssist.CornerRadius="{StaticResource App.Radius.Control}" />
             </Grid>
             </Grid>
         </Grid>

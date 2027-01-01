@@ -9,6 +9,12 @@ public interface IGameLaunchPresenter
         GameLaunchMessageKind kind
     );
 
+    Task ShowMissingRedistsWarningAsync
+    (
+        string title,
+        string message
+    );
+
     Task<bool> ConfirmGamePatchInstallAsync();
 
     Task<bool> ConfirmContinueWithoutDalamudAsync
@@ -31,19 +37,12 @@ public interface IGameLaunchPresenter
         Exception exception
     );
 
-    void SetBusy
-    (
-        bool isBusy
-    );
-
     void SetLoggingIn
     (
         bool isLoggingIn
     );
 
     void HideLauncher();
-
-    void ActivateLauncher();
 
     void RefreshGameVersion();
 }

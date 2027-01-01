@@ -18,8 +18,6 @@ public partial class NewsCarouselControl
     public static readonly DependencyProperty BannerHeightProperty =
         DependencyProperty.Register(nameof(BannerHeight), typeof(double), typeof(NewsCarouselControl), new PropertyMetadata(241d));
 
-    private static readonly ImageSource PlaceholderImage = CreatePlaceholderImage();
-
     private DispatcherTimer?                     bannerChangeTimer;
     private ObservableCollection<BannerDotInfo>? bannerDotList;
     private BitmapImage[]?                       bannerBitmaps;
@@ -70,36 +68,20 @@ public partial class NewsCarouselControl
             bannerDotList.Add(new() { Index = i });
 
         currentBannerIndex = 0;
-        BannerBrush.ImageSource = bitmaps.Length > 0 ?
-                                      bitmaps[0] :
-                                      PlaceholderImage;
+
+        if (bitmaps.Length > 0)
+        {
+            BannerBrush.ImageSource = bitmaps[0];
+            BannerRect.Visibility   = Visibility.Visible;
+        }
+        else
+        {
+            BannerBrush.ImageSource = null;
+            BannerRect.Visibility   = Visibility.Collapsed;
+        }
+
         BannerDot.ItemsSource = bannerDotList;
         SetBannerDotActiveState(0);
-    }
-
-    private static ImageSource CreatePlaceholderImage()
-    {
-        var placeholder = new BitmapImage();
-        placeholder.BeginInit();
-        placeholder.UriSource   = new Uri("pack://application:,,,/Resources/placeholder-news.png");
-        placeholder.CacheOption = BitmapCacheOption.OnLoad;
-        placeholder.EndInit();
-        placeholder.Freeze();
-
-        return placeholder;
-    }
-
-    /// <summary>
-    ///     清除横幅, 恢复占位图
-    /// </summary>
-    public void ClearBanners()
-    {
-        StopRotation();
-        BannerBrush.BeginAnimation(Brush.OpacityProperty, null);
-        bannerBitmaps           = null;
-        bannerDotList           = null;
-        BannerBrush.ImageSource = PlaceholderImage;
-        BannerDot.ItemsSource   = null;
     }
 
     public void StartRotation()

@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Shell;
+using XIVLauncher.Themes;
 
 namespace XIVLauncher.Xaml.Components;
 
@@ -12,7 +13,7 @@ namespace XIVLauncher.Xaml.Components;
 ///     and the window keeps Aero Snap, native resizing, the DWM drop shadow and
 ///     Windows 11 rounded corners.
 /// </summary>
-public class ChromeWindow : Window
+public partial class ChromeWindow : Window
 {
     private const int WmNcCalcSize    = 0x0083;
     private const int WmNcHitTest     = 0x0084;
@@ -89,9 +90,11 @@ public class ChromeWindow : Window
         var screenY = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
         var point   = PointFromScreen(new Point(screenX, screenY));
 
-        // The caption buttons are marked as chrome-visible so they stay in the
-        // client area and keep receiving clicks.
-        if (InputHitTest(point) is { } element && WindowChrome.GetIsHitTestVisibleInChrome(element))
+        // The caption buttons live in the top TitleBar strip, so skip visual tree
+        // hit-testing for the rest of the window client area.
+        if (point.Y is >= 0 and < TitleBarHeight &&
+            InputHitTest(point) is { } element   &&
+            WindowChrome.GetIsHitTestVisibleInChrome(element))
             return HtClient;
 
         var canResize = ResizeMode is ResizeMode.CanResize or ResizeMode.CanResizeWithGrip && WindowState != WindowState.Maximized;
@@ -177,29 +180,41 @@ public class ChromeWindow : Window
         Marshal.StructureToPtr(mmi, lParam, false);
     }
 
+    public void ApplyImmersiveDarkMode(bool isDark)
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == nint.Zero)
+            return;
+
+        // Keep the system context menu and frame dark or light to match the launcher theme.
+        var useDarkMode = isDark ?
+                              1 :
+                              0;
+        _ = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref useDarkMode, sizeof(int));
+    }
+
     private void ApplyImmersiveChrome()
     {
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == nint.Zero)
             return;
 
-        // Keep the system context menu and frame dark to match the launcher theme.
-        var useDarkMode = 1;
-        DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref useDarkMode, sizeof(int));
+        ApplyImmersiveDarkMode(ThemeManager.IsDarkTheme);
 
         // Request rounded corners on Windows 11; harmless no-op on older systems.
         var cornerPreference = DwmwcpRound;
-        DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref cornerPreference, sizeof(int));
+        _ = DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref cornerPreference, sizeof(int));
     }
 
-    [DllImport("user32.dll")]
-    private static extern nint MonitorFromWindow(nint hwnd, uint flags);
+    [LibraryImport("user32.dll")]
+    private static partial nint MonitorFromWindow(nint hwnd, uint flags);
 
-    [DllImport("user32.dll")]
-    private static extern bool GetMonitorInfo(nint hMonitor, ref MonitorInfo monitorInfo);
+    [LibraryImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetMonitorInfo(nint hMonitor, ref MonitorInfo monitorInfo);
 
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct WinPoint

@@ -113,6 +113,9 @@ public class DalamudSession
             ["DOTNET_MULTILEVEL_LOOKUP"] = "0"
         };
 
+        if (updater.CEFRuntimeDirectory is { Exists: true } cefDir)
+            environment["DALAMUD_CEF_DIR"] = cefDir.FullName;
+
         DalamudInjector.Inject(updater.Runner!, gamePid, environment, startInfo, safeMode, noThirdPlugin, true);
     }
 
@@ -135,6 +138,11 @@ public class DalamudSession
                 Log.Verbose("[HOOKS] Now running ACL-only fix without injection");
                 break;
         }
+
+        if (updater.CEFRuntimeDirectory is { Exists: true } cefDir &&
+            !environment.ContainsKey("DALAMUD_CEF_DIR")            &&
+            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DALAMUD_CEF_DIR")))
+            environment["DALAMUD_CEF_DIR"] = cefDir.FullName;
 
         // 解除多开限制与注入器开游戏同锁串行: 几个号同时上号时, 别的启动器会去读本机正被注入器挂起改写的游戏进程, 启动器崩溃、注入失败 (2026-11-16 PC2)
         var process = GameInstanceLimit.Launch(() => injector.Run(updater.Runner!, fakeLogin, noPlugin, noThirdPlugin, gameEXE, gameArgs, environment, loadMethod, startInfo));
@@ -175,6 +183,8 @@ public class DalamudSession
     public enum DalamudInstallState
     {
         Ok,
+
+        /// <summary>国际服: Dalamud 还没适配现在的游戏版本</summary>
         OutOfDate
     }
 }

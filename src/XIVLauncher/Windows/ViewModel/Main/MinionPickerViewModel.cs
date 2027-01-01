@@ -13,7 +13,7 @@ namespace XIVLauncher.Windows.ViewModel.Main;
 /// </summary>
 internal sealed partial class MinionPickerViewModel : ObservableObject
 {
-    private readonly LauncherSettings                     settings;
+    private readonly Func<LauncherSettings>               settings;
     private readonly Func<MinionCardChoices>                load;
     private readonly Func<IReadOnlyList<string?>>           cnGameRoots;
 
@@ -22,10 +22,10 @@ internal sealed partial class MinionPickerViewModel : ObservableObject
     /// </summary>
     private bool isReloading;
 
-    /// <param name="settings">保存所选卡的设置</param>
+    /// <param name="settings">取保存所选卡的设置; 每次现取, 设置保存一次就会换成新对象</param>
     /// <param name="load">读当前可选的卡</param>
     /// <param name="cnGameRoots">国服游戏目录, 用来挑出 Accounts.json 的国服行</param>
-    public MinionPickerViewModel(LauncherSettings settings, Func<MinionCardChoices> load, Func<IReadOnlyList<string?>> cnGameRoots)
+    public MinionPickerViewModel(Func<LauncherSettings> settings, Func<MinionCardChoices> load, Func<IReadOnlyList<string?>> cnGameRoots)
     {
         this.settings    = settings;
         this.load        = load;
@@ -77,7 +77,7 @@ internal sealed partial class MinionPickerViewModel : ObservableObject
             if (!SetProperty(ref field, value) || isReloading || value == null)
                 return;
 
-            settings.Minion.CardFingerprint = value.Fingerprint;
+            settings().Minion.CardFingerprint = value.Fingerprint;
         }
     }
 
@@ -95,10 +95,10 @@ internal sealed partial class MinionPickerViewModel : ObservableObject
             if (isReloading || value == null)
                 return;
 
-            settings.Minion.Group = value.Id;
+            settings().Minion.Group = value.Id;
 
             if (SelectedAccount != null)
-                settings.Minion.AccountUid = SelectedAccount.Uid;
+                settings().Minion.AccountUid = SelectedAccount.Uid;
         }
     }
 
@@ -110,7 +110,7 @@ internal sealed partial class MinionPickerViewModel : ObservableObject
             if (!SetProperty(ref field, value) || isReloading || value == null)
                 return;
 
-            settings.Minion.AccountUid = value.Uid;
+            settings().Minion.AccountUid = value.Uid;
         }
     }
 
@@ -134,7 +134,7 @@ internal sealed partial class MinionPickerViewModel : ObservableObject
             Choices       = load();
             FromWorkbench = Choices.FromWorkbench;
 
-            var savedFingerprint = settings.Minion.CardFingerprint;
+            var savedFingerprint = settings().Minion.CardFingerprint;
             Cards.Clear();
             foreach (var card in Choices.Workbench?.Cards ?? [])
                 Cards.Add(card);
@@ -142,7 +142,7 @@ internal sealed partial class MinionPickerViewModel : ObservableObject
             SelectedCard = Cards.FirstOrDefault(card => string.Equals(card.Fingerprint, savedFingerprint, StringComparison.Ordinal))
                            ?? Cards.FirstOrDefault();
 
-            var savedGroup = settings.Minion.Group?.Trim();
+            var savedGroup = settings().Minion.Group?.Trim();
             Groups.Clear();
             foreach (var group in MinionCardSource.GroupsFor(Choices.Groups, MinionCards.VARIANT_CN, cnGameRoots()))
                 Groups.Add(group);
@@ -166,7 +166,7 @@ internal sealed partial class MinionPickerViewModel : ObservableObject
         try
         {
             // 先读出记住的行: 清空列表时下拉会把选中项置空
-            var savedUid = settings.Minion.AccountUid;
+            var savedUid = settings().Minion.AccountUid;
 
             AccountsInGroup.Clear();
 

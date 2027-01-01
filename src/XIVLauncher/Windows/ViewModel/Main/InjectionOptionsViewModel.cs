@@ -24,7 +24,7 @@ internal sealed partial class InjectionOptionsViewModel : ObservableObject
         this.settings      = settings;
         this.dialogService = dialogService;
 
-        Minion          =  new MinionPickerViewModel(AppRuntime.Settings!, () => MinionCardSource.Load(), MinionAccounts.ConfiguredCnGameRoots);
+        Minion          =  new MinionPickerViewModel(() => AppRuntime.Settings!, () => MinionCardSource.Load(), MinionAccounts.ConfiguredCnGameRoots);
         Minion.Reloaded += RefreshStatus;
 
         ReloadFromSettings();

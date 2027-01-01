@@ -28,11 +28,34 @@ public sealed class JsonSettingsStore
 
     private int batchDepth;
 
+    private readonly Lock writeLock = new();
+
+    private LauncherSettings? pendingBatchSettings;
+
     public LauncherSettings Settings { get; private set; } = new();
+
+    public string CurrentAccountID
+    {
+        get => Settings.Account.CurrentAccountID;
+        set
+        {
+            var normalized = value ?? string.Empty;
+            if (string.Equals(Settings.Account.CurrentAccountID, normalized, StringComparison.Ordinal))
+                return;
+
+            Update(settings => settings.Account.CurrentAccountID = normalized);
+        }
+    }
 
     public event EventHandler? SettingsChanged;
 
     public void Load()
+    {
+        lock (writeLock)
+            LoadCore();
+    }
+
+    private void LoadCore()
     {
         if (TryLoad(configPath, out var loaded))
         {
@@ -64,10 +87,19 @@ public sealed class JsonSettingsStore
 
     public void Save()
     {
-        if (batchDepth > 0)
-            return;
+        var shouldNotify = false;
 
-        SaveCore();
+        lock (writeLock)
+        {
+            if (batchDepth > 0)
+                return;
+
+            SaveCore(Settings);
+            shouldNotify = true;
+        }
+
+        if (shouldNotify)
+            SettingsChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public void Update
@@ -77,24 +109,52 @@ public sealed class JsonSettingsStore
     {
         ArgumentNullException.ThrowIfNull(updater);
 
-        batchDepth++;
-        var isCompleted = false;
+        var shouldNotify = false;
 
-        try
+        lock (writeLock)
         {
-            updater(Settings);
-            isCompleted = true;
-        }
-        finally
-        {
-            batchDepth--;
+            var isRootBatch = batchDepth == 0;
+            var target      = isRootBatch ?
+                                  Clone(Settings) :
+                                  pendingBatchSettings!;
 
-            if (batchDepth == 0 && isCompleted)
-                SaveCore();
+            if (isRootBatch)
+                pendingBatchSettings = target;
+
+            batchDepth++;
+            var isCompleted = false;
+
+            try
+            {
+                updater(target);
+                isCompleted = true;
+            }
+            finally
+            {
+                batchDepth--;
+
+                if (isRootBatch)
+                {
+                    pendingBatchSettings = null;
+
+                    if (isCompleted)
+                    {
+                        SaveCore(target);
+                        Settings     = target;
+                        shouldNotify = true;
+                    }
+                }
+            }
         }
+
+        if (shouldNotify)
+            SettingsChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private void SaveCore()
+    private void SaveCore
+    (
+        LauncherSettings settingsToSave
+    )
     {
         if (readOnly)
             return;
@@ -103,10 +163,9 @@ public sealed class JsonSettingsStore
         if (!string.IsNullOrWhiteSpace(directoryPath))
             Directory.CreateDirectory(directoryPath);
 
-        // 临时文件名带进程号: 几个启动器同时写时各写各的临时文件, 不互相踩
-        var tempPath   = $"{configPath}.{Environment.ProcessId}.tmp";
+        var tempPath   = $"{configPath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
         var backupPath = configPath + ".bak";
-        var json       = JsonSerializer.Serialize(Settings, JSONOptions);
+        var json       = JsonSerializer.Serialize(settingsToSave, JSONOptions);
 
         try
         {
@@ -116,14 +175,22 @@ public sealed class JsonSettingsStore
                 File.Replace(tempPath, configPath, backupPath, true);
             else
                 File.Move(tempPath, configPath);
-
-            SettingsChanged?.Invoke(this, EventArgs.Empty);
         }
         catch
         {
             TryDeleteTempFile(tempPath);
             throw;
         }
+    }
+
+    private static LauncherSettings Clone
+    (
+        LauncherSettings source
+    )
+    {
+        var json = JsonSerializer.Serialize(source, JSONOptions);
+        return JsonSerializer.Deserialize<LauncherSettings>(json, JSONOptions) ??
+               throw new InvalidOperationException("克隆启动器配置失败");
     }
 
     private bool TryLoad
@@ -192,6 +259,21 @@ public sealed class JsonSettingsStore
     )
     {
         settings.Game.PatchPath = AppPaths.ResolvePatchPath(settings.Game.PatchPath, paths.RoamingPath);
+        settings.UI           ??= new();
+
+        if (!Enum.IsDefined(settings.UI.AppearanceMode))
+            settings.UI.AppearanceMode = AppearanceMode.Dark;
+
+        if (!Enum.IsDefined(settings.UI.Accent))
+            settings.UI.Accent = ThemeAccent.Orange;
+
+        settings.UI.CustomAccentColor = UISettings.TryNormalizeColorCode(settings.UI.CustomAccentColor, out var normalizedCustomColor) ?
+                                            normalizedCustomColor :
+                                            null;
+
+        if (settings.UI.Accent == ThemeAccent.Custom && settings.UI.CustomAccentColor == null)
+            settings.UI.Accent = ThemeAccent.Orange;
+
         return settings;
     }
 

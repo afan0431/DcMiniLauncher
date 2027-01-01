@@ -30,6 +30,7 @@ public sealed class InternationalDalamudService
         (
             new DirectoryInfo(Path.Combine(internationalRoot.FullName, "addon")),
             new DirectoryInfo(Path.Combine(internationalRoot.FullName, "runtime")),
+            new DirectoryInfo(Path.Combine(internationalRoot.FullName, "webRuntimes", "cef")),
             new DirectoryInfo(Path.Combine(internationalRoot.FullName, "dalamudAssets")),
             internationalRoot,
             internationalRoot,

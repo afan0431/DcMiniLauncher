@@ -20,19 +20,31 @@
                 Margin="0"
                 HorizontalAlignment="Stretch"
                 VerticalAlignment="Stretch"
-                UniformCornerRadius="12"
-                materialDesign:ElevationAssist.Elevation="Dp2"
+                UniformCornerRadius="{StaticResource App.RadiusValue.Card}"
+                materialDesign:ElevationAssist.Elevation="{StaticResource App.Elevation.Card}"
                 IsHitTestVisible="False" />
-            <Rectangle RadiusX="12" RadiusY="12"
+            <Border CornerRadius="{StaticResource App.Radius.Card}"
+                    Background="{DynamicResource App.Brush.Surface}"
+                    IsHitTestVisible="False">
+                <materialDesign:PackIcon Kind="ImageOutline"
+                                         Width="40"
+                                         Height="40"
+                                         HorizontalAlignment="Center"
+                                         VerticalAlignment="Center"
+                                         Foreground="{DynamicResource MaterialDesign.Brush.ForegroundLight}"
+                                         Opacity="0.28" />
+            </Border>
+            <Rectangle x:Name="BannerRect"
+                       Visibility="Collapsed"
+                       RadiusX="{StaticResource App.RadiusValue.Card}" RadiusY="{StaticResource App.RadiusValue.Card}"
                        Cursor="Hand"
-                       RenderOptions.BitmapScalingMode="HighQuality"
+                       RenderOptions.BitmapScalingMode="Linear"
                        MouseUp="BannerCard_MouseUp">
                 <Rectangle.Fill>
                     <ImageBrush x:Name="BannerBrush"
                                 Stretch="UniformToFill"
                                 AlignmentX="Center"
-                                AlignmentY="Center"
-                                ImageSource="pack://application:,,,/Resources/placeholder-news.png" />
+                                AlignmentY="Center" />
                 </Rectangle.Fill>
             </Rectangle>
         </Grid>
@@ -82,7 +94,7 @@
                                                 Value="1" />
                                         <Trigger.EnterActions>
                                             <BeginStoryboard>
-                                                <Storyboard>
+                                                <Storyboard Timeline.DesiredFrameRate="60">
                                                     <DoubleAnimation
                                                         Storyboard.TargetName="DotBorder"
                                                         Storyboard.TargetProperty="Width"
@@ -96,7 +108,7 @@
                                         </Trigger.EnterActions>
                                         <Trigger.ExitActions>
                                             <BeginStoryboard>
-                                                <Storyboard>
+                                                <Storyboard Timeline.DesiredFrameRate="60">
                                                     <DoubleAnimation
                                                         Storyboard.TargetName="DotBorder"
                                                         Storyboard.TargetProperty="Width"

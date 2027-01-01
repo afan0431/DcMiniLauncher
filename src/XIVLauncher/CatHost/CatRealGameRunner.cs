@@ -930,7 +930,7 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
     {
         try
         {
-            return await GameServerEndpoint.ResolveAsync(cancellationToken).ConfigureAwait(false);
+            return await GameServerEndpoint.ResolveAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -1125,10 +1125,6 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
         result.State switch
         {
             LoginState.Ok when result.OAuthLogin != null => result,
-            LoginState.NeedsPatchGame                    => throw new CatLaunchException(CatCodes.GAME_UPDATE_REQUIRED, "游戏需要更新"),
-            LoginState.NeedsPatchBoot                    => throw new CatLaunchException(CatCodes.LAUNCH_FAILED, "部分游戏文件损坏, 需要重新安装游戏"),
-            LoginState.NoService                         => throw new CatLaunchException(CatCodes.LAUNCH_FAILED, "该账号无游戏游玩权限"),
-            LoginState.NoTerms                           => throw new CatLaunchException(CatCodes.LAUNCH_FAILED, "该账号尚未接受游玩使用条款"),
             _                                            => throw new CatLaunchException(CatCodes.AUTHORIZATION_REQUIRED, $"登录未成功 ({result.State}), 需要重新授权")
         };
 
@@ -2161,13 +2157,16 @@ public sealed class CatRealGameRunner(CatLogRedactor redactor, Func<Task> ensure
             launched = launcher.LaunchGame
             (
                 StartGame,
-                oauthLogin.SessionID,
-                oauthLogin.SndaID,
-                serverEndpoint,
-                settings.Game.AdditionalLaunchArgs,
-                gamePath,
-                settings.Game.EncryptArgumentsV2,
-                settings.Game.DPIAwareness
+                new GameLaunchOptions
+                {
+                    SessionID           = oauthLogin.SessionID,
+                    SndaID              = oauthLogin.SndaID,
+                    ServerEndpoint      = serverEndpoint,
+                    AdditionalArguments = settings.Game.AdditionalLaunchArgs,
+                    GamePath            = gamePath,
+                    EncryptArguments    = settings.Game.EncryptArgumentsV2,
+                    DPIAwareness        = settings.Game.DPIAwareness
+                }
             );
         }
         catch (BinaryNotPresentException ex)

@@ -329,11 +329,14 @@ public sealed class LoginUseCase
         if (!await TryResolvePatchPathAsync(request.IsAutomaticLogin).ConfigureAwait(false))
             return;
 
-        var isFastLogin = false;
+        if (!request.IsTemporaryAccount)
+        {
+            var isFastLogin = false;
 
-        presenter.Invoke(() => isFastLogin = presenter.IsFastLogin);
+            presenter.Invoke(() => isFastLogin = presenter.IsFastLogin);
 
-        settingsStore.Update(settings => settings.Game.FastLogin = isFastLogin);
+            settingsStore.Update(settings => settings.Game.FastLogin = isFastLogin);
+        }
 
         var resolvedPassword = string.Empty;
 
@@ -350,9 +353,11 @@ public sealed class LoginUseCase
             LoginType                               = request.LoginType,
             Username                                = request.Username,
             Password                                = resolvedPassword,
-            QuickLoginEnabled                       = request.QuickLoginEnabled,
+            QuickLoginEnabled                       = request is { IsTemporaryAccount: false, QuickLoginEnabled: true },
+            IsTemporaryAccount                      = request.IsTemporaryAccount,
+            AreaID                                  = request.AreaID,
+            AreaName                                = request.AreaName,
             ForceWeGameTokenRecapture               = request is { LoginType: LoginType.WeGame, ReadWeGameInfo: true },
-            Action                                  = request.Action,
             LoginCancellationTokenSource            = cancellationSource,
             Interaction                             = presenter.CreateWorkflowInteraction(),
             RequireDeviceProfileSetupForNewLogin    = loginSettings.RequireDeviceProfileSetupForNewLogin,
@@ -405,7 +410,6 @@ public sealed class LoginUseCase
         }
 
         var gameLaunchContext = workflowResult.GameLaunchContext;
-        presenter.Invoke(() => presenter.CurrentGameLaunchContext = gameLaunchContext);
 
         var oauthLogin = gameLaunchContext.LoginResult.OAuthLogin;
 
@@ -577,7 +581,7 @@ public sealed class LoginUseCase
         if (loginException.RemoveQuickLoginSecret)
         {
             Log.Information("[LoginUseCase] 快速登录失败, 清除 SessionKey: {Username}", username);
-            var account = accountService.Accounts.FirstOrDefault(x => x.UserName == username);
+            var account = accountService.FindAccount(username, loginType.ToAccountType());
 
             if (account != null)
             {
@@ -604,50 +608,6 @@ public sealed class LoginUseCase
     {
         var loginResult = gameLaunchContext.LoginResult;
 
-        switch (loginResult.State)
-        {
-            case LoginState.NoService:
-                await presenter.ShowMessageAsync
-                (
-                    new LoginPresentationRequest(AppBranding.LAUNCHER_TITLE, "该账号无游戏游玩权限, 请检查当前账号状态"),
-                    LoginMessageKind.Error,
-                    LoginFailureSeverity.Informational
-                ).ConfigureAwait(false);
-
-                return false;
-
-            case LoginState.NoTerms:
-                await presenter.ShowMessageAsync
-                (
-                    new LoginPresentationRequest(AppBranding.LAUNCHER_TITLE, "该账号尚未接受游玩使用条款, 请前往官方启动器进行相关操作"),
-                    LoginMessageKind.Error,
-                    LoginFailureSeverity.Recoverable
-                ).ConfigureAwait(false);
-
-                return false;
-
-            case LoginState.NeedsPatchBoot:
-                await presenter.ShowMessageAsync
-                (
-                    new LoginPresentationRequest(AppBranding.LAUNCHER_TITLE, "部分游戏文件损坏, 当前无法更新与启动游戏, 请重新安装游戏"),
-                    LoginMessageKind.Error,
-                    LoginFailureSeverity.Recoverable
-                ).ConfigureAwait(false);
-
-                return false;
-
-            case LoginState.NeedRetry:
-                Log.Error("loginResult.State == NeedRetry");
-                await presenter.ShowMessageAsync
-                (
-                    new LoginPresentationRequest(AppBranding.LAUNCHER_TITLE, "登录失败, 建议尝试重新扫码登录"),
-                    LoginMessageKind.Information,
-                    LoginFailureSeverity.Informational
-                ).ConfigureAwait(false);
-
-                return false;
-        }
-
         if (loginResult.State != LoginState.Ok)
         {
             Log.Error("[LoginUseCase] 登录结果状态异常: {State}", loginResult.State);
@@ -671,6 +631,7 @@ public sealed class LoginUseCase
         presenter.Invoke
         (() =>
             {
+                presenter.CurrentGameLaunchContext = gameLaunchContext;
                 presenter.UpdateDashboard(loginResult);
                 presenter.SwitchCard(LoginFlowCard.Dashboard);
             }
@@ -720,16 +681,27 @@ public sealed class LoginUseCase
     (
         LoginType        loginType,
         LoginAfterAction action
-    ) =>
-        new()
+    )
+    {
+        var isTemporaryAccount = loginType == LoginType.Static && presenter.IsTemporaryAccount;
+
+        return new LoginRequest
         {
-            LoginType         = loginType,
-            Username          = presenter.Username,
-            Password          = presenter.Password,
-            QuickLoginEnabled = presenter.IsFastLogin,
-            ReadWeGameInfo    = presenter.IsReadWeGameInfo,
-            Action            = action
+            LoginType          = loginType,
+            Username           = presenter.Username,
+            Password           = presenter.Password,
+            QuickLoginEnabled  = !isTemporaryAccount && presenter.IsFastLogin,
+            IsTemporaryAccount = isTemporaryAccount,
+            AreaID = isTemporaryAccount ?
+                         presenter.SelectedTemporaryAreaID :
+                         null,
+            AreaName = isTemporaryAccount ?
+                           presenter.SelectedTemporaryAreaName :
+                           null,
+            ReadWeGameInfo = presenter.IsReadWeGameInfo,
+            Action         = action
         };
+    }
 
     private bool IsLoginCancellationRequested()
     {

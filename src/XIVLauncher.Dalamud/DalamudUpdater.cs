@@ -32,8 +32,8 @@ public class DalamudUpdater : IDalamudUpdater
     } = DownloadState.Unknown;
 
     public Exception?                    EnsurementException { get; private set; }
-    public FileInfo?                     RunnerOverride      { get; set; }
     public DirectoryInfo?                AssetDirectory      { get; private set; }
+    public DirectoryInfo?                CEFRuntimeDirectory { get; private set; }
     public string                        LoadingDetail       { get; private set; } = string.Empty;
     public long?                         LoadingTotal        { get; private set; }
     public long                          LoadingDownloaded   { get; private set; }
@@ -43,15 +43,9 @@ public class DalamudUpdater : IDalamudUpdater
     public static string                 OnlineHash { get; private set; } = string.Empty;
     public static string                 Version    { get; private set; } = string.Empty;
 
-    public FileInfo? Runner
-    {
-        get => RunnerOverride ?? field;
-        private set;
-    }
+    public FileInfo? Runner { get; private set; }
 
-    private static string runtimeVersion = string.Empty;
-
-    /// <summary>Version / OnlineHash / runtimeVersion 是发行源刚给的（而不是从本地记录里读的）</summary>
+    /// <summary>Version / OnlineHash 是发行源刚给的（而不是从本地记录里读的）</summary>
     private static bool versionInfoFromRemote;
 
     /// <summary>
@@ -67,6 +61,7 @@ public class DalamudUpdater : IDalamudUpdater
         new(StringComparer.OrdinalIgnoreCase);
 
     private readonly DirectoryInfo addonDirectory;
+    private readonly DirectoryInfo cefRuntimeDirectory;
 
     /// <summary>等别的进程更新完 addon 目录的上限</summary>
     private static readonly TimeSpan UpdateMutexTimeout = TimeSpan.FromMinutes(5);
@@ -75,26 +70,23 @@ public class DalamudUpdater : IDalamudUpdater
 
     private string UpdateMutexName => CrossProcessMutex.NameForPath("DcMiniLauncher-DalamudUpdate", addonDirectory.FullName);
     private readonly DirectoryInfo assetDirectory;
-    private readonly string        resourcesPath;
 
     private readonly HttpClient httpClient;
-
-    private string releaseBaseURL = Links.DALAMUD_DISTRIBUTE_R2_BASE_URL;
 
     public DalamudUpdater
     (
         DirectoryInfo addonDirectory,
         DirectoryInfo runtimeDirectory,
+        DirectoryInfo cefRuntimeDirectory,
         DirectoryInfo assetDirectory,
-        string        resourcesPath,
         HttpClient?   httpClient = null
     )
     {
-        this.addonDirectory = addonDirectory;
-        Runtime             = runtimeDirectory;
-        this.assetDirectory = assetDirectory;
-        this.resourcesPath  = resourcesPath;
-        this.httpClient     = httpClient ?? XLHTTPClientFactory.Create(TimeSpan.FromSeconds(10), 50, DecompressionMethods.All);
+        this.addonDirectory      = addonDirectory;
+        Runtime                  = runtimeDirectory;
+        this.cefRuntimeDirectory = cefRuntimeDirectory;
+        this.assetDirectory      = assetDirectory;
+        this.httpClient          = httpClient ?? XLHTTPClientFactory.Create(TimeSpan.FromSeconds(10), 50, DecompressionMethods.All);
 
         if (httpClient == null)
         {
@@ -210,6 +202,7 @@ public class DalamudUpdater : IDalamudUpdater
             var paths                  = PreparePaths();
             var currentVersionVerified = await UpdateDalamudCoreAsync(paths.addonPath, paths.currentVersionPath);
             await UpdateRuntimeAsync();
+            await UpdateCEFRuntimeAsync(paths.currentVersionPath);
             await UpdateAssetsAsync();
 
             if (!currentVersionVerified && !CheckDalamudIntegrity(paths.currentVersionPath))
@@ -218,7 +211,7 @@ public class DalamudUpdater : IDalamudUpdater
             Runner = new FileInfo(Path.Combine(paths.currentVersionPath.FullName, "Dalamud.Injector.exe"));
 
             if (versionInfoFromRemote)
-                DalamudConfirmedLocal.Confirm(HooksDirectory, Version, OnlineHash, runtimeVersion);
+                DalamudConfirmedLocal.Confirm(HooksDirectory, Version, OnlineHash, RuntimeInfos.RUNTIME_VERSION);
 
             SetLoadingDetail("正在启动...");
             ReportLoadingProgressCore(null, 0, null);
@@ -305,12 +298,34 @@ public class DalamudUpdater : IDalamudUpdater
         await DotNetRuntimeManager.EnsureRuntimeAsync
         (
             Runtime,
-            runtimeVersion,
+            RuntimeInfos.RUNTIME_VERSION,
             "win-x64",
             ".NET 运行时",
             SetLoadingDetail,
             ReportLoadingProgressCore
         ).ConfigureAwait(false);
+
+    private async Task UpdateCEFRuntimeAsync
+    (
+        DirectoryInfo currentVersionPath
+    )
+    {
+        var cefVersion = CEFRuntimeManager.ReadRequiredVersion(currentVersionPath);
+
+        if (string.IsNullOrWhiteSpace(cefVersion))
+        {
+            CEFRuntimeDirectory = null;
+            return;
+        }
+
+        CEFRuntimeDirectory = await CEFRuntimeManager.EnsureRuntimeAsync
+                              (
+                                  cefRuntimeDirectory,
+                                  cefVersion,
+                                  SetLoadingDetail,
+                                  ReportLoadingProgressCore
+                              ).ConfigureAwait(false);
+    }
 
     private async Task UpdateAssetsAsync()
     {
@@ -410,20 +425,13 @@ public class DalamudUpdater : IDalamudUpdater
     {
         versionInfoFromRemote = false;
 
-        var runtimeVersionTask = DotNetRuntimeManager.GetLatestVersionAsync(httpClient);
-        releaseBaseURL = Links.DALAMUD_DISTRIBUTE_R2_BASE_URL;
-
         Log.Information
         (
             "[DUPDATE] 使用 Dalamud 发行源 {ReleaseBaseUrl}",
-            releaseBaseURL
+            Links.DALAMUD_DISTRIBUTE_R2_BASE_URL
         );
 
-        var releaseTask = httpClient.GetStringAsync(Links.DALAMUD_DISTRIBUTE_R2_VERSION_URL);
-        await Task.WhenAll(runtimeVersionTask, releaseTask).ConfigureAwait(false);
-        runtimeVersion = await runtimeVersionTask.ConfigureAwait(false);
-        Log.Information("[DUPDATE] 获取到远端 Dalamud 运行时版本: {RuntimeVersion}", runtimeVersion);
-        var releaseText = await releaseTask.ConfigureAwait(false);
+        var releaseText = await httpClient.GetStringAsync(Links.DALAMUD_DISTRIBUTE_R2_VERSION_URL).ConfigureAwait(false);
         var version     = releaseText.Trim();
 
         if (string.IsNullOrWhiteSpace(version))
@@ -496,13 +504,13 @@ public class DalamudUpdater : IDalamudUpdater
             return false;
         }
 
-        if (versionInfoFromRemote && (record.Version != Version || record.Hash != OnlineHash || record.Runtime != runtimeVersion))
+        if (versionInfoFromRemote && (record.Version != Version || record.Hash != OnlineHash || record.Runtime != RuntimeInfos.RUNTIME_VERSION))
         {
             Log.Warning
             (
                 "[DUPDATE] 发行源有新版本 {Version}/{Runtime}, 本地确认过的是 {LocalVersion}/{LocalRuntime}, 不用旧版",
                 Version,
-                runtimeVersion,
+                RuntimeInfos.RUNTIME_VERSION,
                 record.Version,
                 record.Runtime
             );
@@ -537,10 +545,10 @@ public class DalamudUpdater : IDalamudUpdater
 
         Version               = record.Version;
         OnlineHash            = record.Hash;
-        runtimeVersion        = record.Runtime;
         versionInfoFromRemote = false;
         Runner                = new FileInfo(Path.Combine(versionPath.FullName, "Dalamud.Injector.exe"));
         AssetDirectory        = assets;
+        CEFRuntimeDirectory   = CEFRuntimeManager.FindInstalled(cefRuntimeDirectory, versionPath);
         ConfirmedGameVersion  = record.GameVersion;
         UsingConfirmedLocal   = true;
 
@@ -567,11 +575,11 @@ public class DalamudUpdater : IDalamudUpdater
 
     #region Utility
 
-    private string GetReleaseAssetURL
+    private static string GetReleaseAssetURL
     (
         string fileName
     ) =>
-        $"{releaseBaseURL}/{Version}/{fileName}";
+        $"{Links.DALAMUD_DISTRIBUTE_R2_BASE_URL}/{Version}/{fileName}";
 
     private async Task DownloadDalamudPackage
     (
@@ -583,11 +591,11 @@ public class DalamudUpdater : IDalamudUpdater
 
         try
         {
-            await DownloadFiles([(downloadURL, downloadPath)]).ConfigureAwait(false);
+            await DownloadFiles([new DownloadItem(downloadURL, downloadPath)]).ConfigureAwait(false);
             if (addonPath.Exists)
                 addonPath.Delete(true);
             addonPath.Create();
-            PlatformHelpers.Unzip7ZAsset(downloadPath, addonPath.FullName, resourcesPath);
+            PlatformHelpers.Unzip7ZAsset(downloadPath, addonPath.FullName);
         }
         finally
         {
@@ -750,12 +758,9 @@ public class DalamudUpdater : IDalamudUpdater
         return null;
     }
 
-    public async Task DownloadFile(string url, string path) =>
-        await DownloadFiles([(url, path)]).ConfigureAwait(false);
-
     internal async Task DownloadFiles
     (
-        IReadOnlyList<(string Url, string Path)> files
+        IReadOnlyList<DownloadItem> files
     )
     {
         using var downloader = new HTTPClientDownloadWithProgress(files);

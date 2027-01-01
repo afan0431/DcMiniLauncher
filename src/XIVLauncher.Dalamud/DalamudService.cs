@@ -28,10 +28,15 @@ public sealed class DalamudService : IDalamudService
         this.compatibilityCheck      = compatibilityCheck ?? new DalamudCompatibilityCheck();
 
         Updater = new DalamudUpdater
-            (hostPaths.AddonDirectory, hostPaths.RuntimeDirectory, hostPaths.AssetDirectory, Path.Combine(hostPaths.LauncherDirectory.FullName, "Resources"))
-            {
-                ProgressSink = progressSink
-            };
+        (
+            hostPaths.AddonDirectory,
+            hostPaths.RuntimeDirectory,
+            hostPaths.CEFRuntimeDirectory,
+            hostPaths.AssetDirectory
+        )
+        {
+            ProgressSink = progressSink
+        };
         Updater.StatusChanged += HandleUpdaterStatusChanged;
     }
 

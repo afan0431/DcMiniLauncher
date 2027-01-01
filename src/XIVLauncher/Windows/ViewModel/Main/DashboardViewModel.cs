@@ -4,12 +4,12 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using XIVLauncher.Core.Constants;
 using XIVLauncher.Login.Models;
-using XIVLauncher.Windows.ViewModel.Main.Models;
 
 namespace XIVLauncher.Windows.ViewModel.Main;
 
 public sealed partial class DashboardViewModel
 (
+    Func<bool>                 isBusyFunc,
     Action<LoginAfterAction>   requestStartGameAction,
     Action                     requestSwitchAccountAction,
     Action                     requestOpenDeviceProfileAction,
@@ -20,6 +20,12 @@ public sealed partial class DashboardViewModel
 {
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SwitchAccountCommand))]
+    [NotifyCanExecuteChangedFor(nameof(StartGameCommand))]
+    [NotifyCanExecuteChangedFor(nameof(StartGameNoDalamudCommand))]
+    [NotifyCanExecuteChangedFor(nameof(StartGameNoPluginsCommand))]
+    [NotifyCanExecuteChangedFor(nameof(StartGameNoThirdCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenDeviceProfileCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenAccountProfileCommand))]
     public partial bool IsSwitchingAccount { get; set; }
 
     [ObservableProperty]
@@ -32,7 +38,25 @@ public sealed partial class DashboardViewModel
     public partial bool HasAccountRemark { get; set; }
 
     [ObservableProperty]
-    public partial ImageSource ProfileImage { get; set; } = AccountSwitcherEntry.GetDefaultProfileImage();
+    [NotifyPropertyChangedFor(nameof(AccountProfileToolTip))]
+    [NotifyPropertyChangedFor(nameof(DeviceProfileToolTip))]
+    [NotifyCanExecuteChangedFor(nameof(OpenAccountProfileCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenDeviceProfileCommand))]
+    public partial bool IsTemporarySession { get; set; }
+
+    [ObservableProperty]
+    public partial string TemporarySessionBadgeText { get; set; } = string.Empty;
+
+    public string AccountProfileToolTip => IsTemporarySession ?
+                                               "临时账号不支持编辑账号信息。" :
+                                               "编辑账号信息";
+
+    public string DeviceProfileToolTip => IsTemporarySession ?
+                                              "临时账号不支持修改设备信息。" :
+                                              "查看设备信息";
+
+    [ObservableProperty]
+    public partial ImageSource? ProfileImage { get; set; }
 
     [ObservableProperty]
     public partial string GameVersion { get; set; } = string.Empty;
@@ -45,19 +69,19 @@ public sealed partial class DashboardViewModel
                                              "更新游戏" :
                                              "启动游戏";
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanSwitchAccount))]
     private void StartGame() =>
         requestStartGameAction(LoginAfterAction.Start);
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanSwitchAccount))]
     private void StartGameNoDalamud() =>
         requestStartGameAction(LoginAfterAction.StartWithoutDalamud);
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanSwitchAccount))]
     private void StartGameNoPlugins() =>
         requestStartGameAction(LoginAfterAction.StartWithoutPlugins);
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanSwitchAccount))]
     private void StartGameNoThird() =>
         requestStartGameAction(LoginAfterAction.StartWithoutThird);
 
@@ -71,13 +95,27 @@ public sealed partial class DashboardViewModel
     }
 
     private bool CanSwitchAccount() =>
-        !IsSwitchingAccount;
+        !IsSwitchingAccount && !isBusyFunc();
 
-    [RelayCommand]
+    private bool CanManageAccount() =>
+        CanSwitchAccount() && !IsTemporarySession;
+
+    public void RefreshCommandStates()
+    {
+        StartGameCommand.NotifyCanExecuteChanged();
+        StartGameNoDalamudCommand.NotifyCanExecuteChanged();
+        StartGameNoPluginsCommand.NotifyCanExecuteChanged();
+        StartGameNoThirdCommand.NotifyCanExecuteChanged();
+        OpenDeviceProfileCommand.NotifyCanExecuteChanged();
+        OpenAccountProfileCommand.NotifyCanExecuteChanged();
+        SwitchAccountCommand.NotifyCanExecuteChanged();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanManageAccount))]
     private void OpenDeviceProfile() =>
         requestOpenDeviceProfileAction();
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanManageAccount))]
     private void OpenAccountProfile() =>
         requestOpenAccountProfileAction();
 
