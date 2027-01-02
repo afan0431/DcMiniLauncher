@@ -97,6 +97,9 @@ public interface ICatInternationalEnvironment
     /// <summary>下载 / 校验国际服 Dalamud 并核对它支持的游戏版本; 不可用时返回 null 与原因</summary>
     (ICatInternationalDalamudSession? Session, string? Error) PrepareDalamud(DirectoryInfo gamePath, CatInternationalSettings settings);
 
+    /// <summary>把一个插件在国际服 Dalamud 里装成仓库的最新版并开着, 见 <see cref="DalamudPluginEnsurer" /></summary>
+    Task<DalamudPluginEnsurer.Result> EnsurePluginAsync(string name, string repoUrl, CancellationToken cancellationToken);
+
     /// <summary>创建游戏进程: 有 Dalamud 就经它的注入器启动, 否则直接启动</summary>
     Process StartGame(GameStartRequest startRequest, ICatInternationalDalamudSession? dalamud);
 
@@ -157,6 +160,9 @@ internal sealed class CatInternationalRealEnvironment(Func<Task> ensureInitializ
                 new InternationalLauncherOptions { OnSecret = onSecret }
             )
         );
+
+    public Task<DalamudPluginEnsurer.Result> EnsurePluginAsync(string name, string repoUrl, CancellationToken cancellationToken) =>
+        DalamudPluginEnsurer.EnsureAsync(InternationalRoot, name, repoUrl, cancellationToken);
 
     public (ICatInternationalDalamudSession? Session, string? Error) PrepareDalamud(DirectoryInfo gamePath, CatInternationalSettings settings)
     {

@@ -923,17 +923,32 @@ public sealed class CatJobChannelTests
         runner.Finish.TrySetResult(0);
     }
 
-    [Theory]
-    [InlineData("international")]
-    [InlineData("authOnly")]
-    public async Task Host_SetJob_NobodyWillFetchIt_IsUnsupported(string kind)
+    /// <summary>国际服也开本机接口: 任务单（完成图、重截、自动做）照收, 游戏内取得到</summary>
+    [Fact]
+    public async Task Host_SetJob_International_IsAcceptedAndServed()
     {
         var runner = new FakeGameRunner();
         var host   = new CatLaunchHost(runner, (_, _) => Task.CompletedTask, new CatLogRedactor());
 
-        var launch = kind == "international"
-                         ? new CatLaunchParams(OPERATION, "acc", false, null, Platform: CatPlatforms.INTERNATIONAL, Password: "fake-password")
-                         : new CatLaunchParams(OPERATION, "acc", false, null, Platform: CatPlatforms.WE_GAME, AuthOnly: true);
+        Assert.True(host.Launch(new CatLaunchParams(OPERATION, "acc", false, null, Platform: CatPlatforms.INTERNATIONAL, Password: "fake-password")).Accepted);
+        await runner.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var result = (CatSetJobResult)(await host.HandleAsync(CatJobChannel.METHOD, Params(Job(1)), CancellationToken.None))!;
+        Assert.True(result.Accepted);
+
+        host.Started(4321, DateTimeOffset.UtcNow);
+        Assert.Equal(200, host.Jobs.GetJob(4321).StatusCode);
+
+        runner.Finish.TrySetResult(0);
+    }
+
+    [Fact]
+    public async Task Host_SetJob_NobodyWillFetchIt_IsUnsupported()
+    {
+        var runner = new FakeGameRunner();
+        var host   = new CatLaunchHost(runner, (_, _) => Task.CompletedTask, new CatLogRedactor());
+
+        var launch = new CatLaunchParams(OPERATION, "acc", false, null, Platform: CatPlatforms.WE_GAME, AuthOnly: true);
 
         Assert.True(host.Launch(launch).Accepted);
         await runner.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));

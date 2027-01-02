@@ -337,7 +337,24 @@ public sealed class CatInternationalGameRunner(CatLogRedactor redactor, ICatInte
         var (session, error) = await Task.Run(() => environment.PrepareDalamud(gamePath, settings), cancellationToken).ConfigureAwait(false);
 
         // 首次启动时 Dalamud 不可用就不起游戏（与国服一致）
-        return session ?? throw new CatLaunchException(CatCodes.DALAMUD_UNAVAILABLE, error ?? "国际服 Dalamud 不可用");
+        if (session == null)
+            throw new CatLaunchException(CatCodes.DALAMUD_UNAVAILABLE, error ?? "国际服 Dalamud 不可用");
+
+        await EnsurePluginsAsync(reporter, cancellationToken).ConfigureAwait(false);
+        return session;
+    }
+
+    /// <summary>把 Cat 点名的卫月插件装成最新版并开着（任务单与截图靠游戏里的 Afan）。装不上不拦启动: 报到卡片上, 人还能手动用这个号。</summary>
+    private async Task EnsurePluginsAsync(ICatLaunchReporter reporter, CancellationToken cancellationToken)
+    {
+        foreach (var plugin in request.DalamudPlugins ?? [])
+        {
+            var result = await environment.EnsurePluginAsync(plugin.Name!, plugin.Repo!, cancellationToken).ConfigureAwait(false);
+            Log.Information("[CatHost] 国际服卫月插件 {Name}: {Action}{Error}", plugin.Name, result.Action, result.Error == null ? "" : $"（{result.Error}）");
+
+            if (!result.Ok)
+                reporter.Agent(CatAgentKinds.DALAMUD, false, CatCodes.DALAMUD_UNAVAILABLE, $"{plugin.Name} 插件没装上, 不能自动做、不能自动截图: {result.Error}");
+        }
     }
 
     private async Task<InternationalLoginResult> LoginAsync(ICatInternationalLoginClient loginClient, CancellationToken cancellationToken)

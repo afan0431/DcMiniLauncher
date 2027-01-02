@@ -670,6 +670,30 @@ public sealed class CatInternationalGameRunnerTests : IDisposable
         Assert.Equal(["config", "boot", "loginStatus", "login", "gate", "start"], environment.Calls);
     }
 
+    /// <summary>点名的插件在 Dalamud 就绪后、起游戏前装好; 装不上只报到卡片上, 游戏照常起来</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NamedPlugins_AreEnsuredBeforeTheGameStarts_AndNeverBlockIt(bool ok)
+    {
+        environment.PluginResult = new DalamudPluginEnsurer.Result(ok, ok ? "装了 1.0" : "none", ok ? null : "读不到插件仓库");
+        var run = NewRunner().RunAsync
+        (
+            Request(dalamud: true) with { DalamudPlugins = [new CatDalamudPluginParams("Afan", "https://example.test/repo.json")] },
+            reporter,
+            CancellationToken.None
+        );
+        await reporter.Running.Task.WaitAsync(Timeout);
+
+        var calls = environment.Calls.ToList();
+        Assert.True(calls.IndexOf("dalamud") < calls.IndexOf("plugin:Afan:https://example.test/repo.json"));
+        Assert.True(calls.IndexOf("plugin:Afan:https://example.test/repo.json") < calls.IndexOf("start"));
+        Assert.Equal(!ok, reporter.Messages.Any(x => x.Contains("Afan 插件没装上")));
+
+        environment.KillGame();
+        Assert.Equal(CatHostRuntime.EXIT_OK, await run.WaitAsync(Timeout));
+    }
+
     /// <summary>游戏内 Afan 按端口文件找到本机接口, 取得到工作台交来的任务单（完成图、重截都靠它）; 游戏退出后端口文件删掉、端口关掉</summary>
     [Fact]
     public async Task Jobs_AreServedToTheGame_ThroughThePortFile_UntilItExits()
@@ -1073,6 +1097,14 @@ public sealed class CatInternationalGameRunnerTests : IDisposable
         {
             Record("dalamud");
             return DalamudError == null ? (new FakeSession(this), null) : (null, DalamudError);
+        }
+
+        public DalamudPluginEnsurer.Result PluginResult { get; set; } = new(true, "已是最新", null);
+
+        public Task<DalamudPluginEnsurer.Result> EnsurePluginAsync(string name, string repoUrl, CancellationToken cancellationToken)
+        {
+            Record($"plugin:{name}:{repoUrl}");
+            return Task.FromResult(PluginResult);
         }
 
         public Process StartGame(GameStartRequest startRequest, ICatInternationalDalamudSession? dalamud)

@@ -1177,16 +1177,13 @@ public sealed class CatLaunchHost : ICatRpcHandler, ICatLaunchReporter
     }
 
     /// <summary>
-    ///     setJob: 国际服和只登录的上号没有人来取任务单（没有本机接口、不起游戏）, 回 unsupported;
+    ///     setJob: 只登录的上号不起游戏, 没有人来取任务单, 回 unsupported;
     ///     正在交接停止或已收到 close 回 busy（工作台在 game.adopted 之后对接管的进程重发）; 其余交给 <see cref="CatJobChannel.SetJob" />
     /// </summary>
     public CatSetJobResult SetJob(CatSetJobParams? parameters)
     {
         lock (stateLock)
         {
-            if (request is { IsInternational: true })
-                return CatSetJobResult.Rejected(CatCodes.UNSUPPORTED, "国际服没有本机接口, 游戏内取不到任务单");
-
             if (request is { AuthOnly: true })
                 return CatSetJobResult.Rejected(CatCodes.UNSUPPORTED, "这次只登录、不起游戏, 没有游戏来取任务单");
 
